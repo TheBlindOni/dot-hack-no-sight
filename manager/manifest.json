@@ -1,0 +1,73 @@
+{
+  "gameId": "hackgu-last-recode",
+  "pluginId": "theblindoni",
+  "modVersion": "0.9.65-beta.1",
+  "targetPlatform": null,
+  "protonLaunch": null,
+  "xivLauncher": null,
+  "installActions": [
+    {
+      "type": "copyFile",
+      "source": "dinput8.dll",
+      "target": "dinput8.dll"
+    },
+    {
+      "type": "copyFile",
+      "source": "Reloaded.Mod.Loader.Bootstrapper.asi",
+      "target": "Reloaded.Mod.Loader.Bootstrapper.asi"
+    },
+    {
+      "type": "copyFolder",
+      "sourceDir": "Reloaded-II",
+      "targetDir": "Reloaded-II"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "dotnet-9-desktop-x64",
+      "type": "system",
+      "required": true,
+      "minVersion": "9.0.0",
+      "check": {
+        "registryKey": "SOFTWARE\\dotnet\\Setup\\InstalledVersions\\x64\\sharedfx\\Microsoft.WindowsDesktop.App"
+      },
+      "fix": {
+        "downloadUrl": "https://builds.dotnet.microsoft.com/dotnet/WindowsDesktop/9.0.18/windowsdesktop-runtime-9.0.18-win-x64.exe",
+        "autoInstall": {
+          "kind": "runInstaller",
+          "sha256": "12cd00688fc9f8f5187d25911bf656db61998c264f03eef4022ff2d9321d6982",
+          "args": [
+            "/install",
+            "/quiet",
+            "/norestart"
+          ],
+          "needsAdmin": true
+        }
+      }
+    }
+  ],
+  "verify": [],
+  "preInstall": null,
+  "postInstall": {
+    "executable": "files/scripts/setup.ps1",
+    "what": "Points Reloaded-II, the mod loader dot hack No Sight runs on, at this game, and switches the mod on for .hack//G.U. Last Recode.",
+    "why": "Reloaded-II finds its loader through a settings file in your Windows user folder, which a file copy into the game folder can't set. If you already use Reloaded-II for other games, that setup is kept and the mod is added to it instead.",
+    "modifies": "%APPDATA%\\Reloaded-Mod-Loader-II\\ReloadedII.json (an existing one is kept as ReloadedII.json.nosight-backup, or left alone if it is a working Reloaded-II for other games), and Reloaded-II\\Apps\\hackgu.exe\\AppConfig.json. With an existing Reloaded-II: the HackGU.Accessibility and reloaded.sharedlib.hooks folders in its Mods folder and its hackgu.exe AppConfig.json.",
+    "failureFatal": true,
+    "runOnUpdate": true,
+    "needsAdmin": false,
+    "installToGameFolder": false,
+    "runFromGameFolder": false
+  },
+  "postUninstall": {
+    "executable": "files/scripts/uninstall.ps1",
+    "what": "Undoes the Reloaded-II setup made at install.",
+    "why": "The settings file in your Windows user folder is outside the game folder, so the manager's file restore doesn't cover it.",
+    "modifies": "%APPDATA%\\Reloaded-Mod-Loader-II\\ReloadedII.json (the earlier one is put back, or it is removed), or, with an existing Reloaded-II, removes the HackGU.Accessibility folder from its Mods folder and switches it off for hackgu.exe.",
+    "failureFatal": false,
+    "runOnUpdate": false,
+    "needsAdmin": false,
+    "installToGameFolder": false,
+    "runFromGameFolder": false
+  }
+}

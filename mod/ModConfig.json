@@ -1,0 +1,27 @@
+{
+  "ModId": "HackGU.Accessibility",
+  "ModName": "dot hack No Sight",
+  "ModAuthor": "TheBlindOni, built on Amethyst's FF7 accessibility shared library",
+  "ModVersion": "0.9.68",
+  "ModDescription": "dot hack No Sight (.hack//N.S.): screen reader and Steam Audio 3D sound accessibility for .hack//G.U. Last Recode.",
+  "ModDll": "HackGU.Accessibility.dll",
+  "ModIcon": "",
+  "ModR2RManagedDll32": "",
+  "ModR2RManagedDll64": "",
+  "ModNativeDll32": "",
+  "ModNativeDll64": "",
+  "Tags": [],
+  "CanUnload": false,
+  "HasExports": false,
+  "IsLibrary": false,
+  "ReleaseMetadataFileName": "Sewer56.Update.ReleaseMetadata.json",
+  "PluginData": {},
+  "IsUniversalMod": false,
+  "ModDependencies": [
+    "reloaded.sharedlib.hooks"
+  ],
+  "OptionalDependencies": [],
+  "SupportedAppId": [
+    "hackgu.exe"
+  ]
+}

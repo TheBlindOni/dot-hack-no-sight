@@ -1,0 +1,162 @@
+# .hack//N.S. audio descriptions. Tab separated; lines starting with # are notes.
+# movie  NAME  text          : when that movie file starts (before its first subtitle)
+# key    TextKey  text       : when the game first asks for that text
+# char   Name  text          : the first time that person speaks (once ever)
+# area   kind_a_b_c  text    : on entering that area;  kind  kN  text : any area of that kind
+# sector area  x1 y1 x2 y2  Name  text : Name called out on walking in; text the first time, and with R2 + Right
+# Written from the game's own movie frames (Claude watched them) and its maps; corrections welcome.
+
+# ---- Start-up and title ----
+key	MTITLE_HK1	Title screen. Press Start or the Confirm button to open the menu.
+key	THEWORLD	Haseo's computer desktop, his real-world PC. Icons for The World, the Mail Station, news, the forums and the Data Manager sit on the screen.
+
+
+# ---- Places ----
+area	k1_0_0_0	Mac Anu, the Eternal City: a stone and brick port town where it is always sunset, the light a hazy gold. The Chaos Gate stands at the top of the town, a long raised walkway runs down from it into the centre, and districts of shops and guild homes spread out around the canals.
+kind	k1	A town. People, shops and guild homes. Use the Chaos Gate or a Warp Point to travel.
+kind	k3	A field: open outdoor grassland made from three Area Words, its time of day and weather set by the words. Grassy islands and plateaus joined by paths, slopes and bridges, with water between. The Platform where you arrived takes you back to town. Monsters wander, and treasure waits at the end.
+kind	k4	A dungeon: rooms joined by corridors, over one or more floors. Ramps lead down; the deepest floor's goal room holds the treasure. The Platform at the entrance takes you back to town. Whether it is a cave or a temple is told once the game names its floors.
+kind	k5	A Lost Ground: a strange, empty place left over from the old game, with no monsters. Find its Platform to go back to town.
+area	k5_0_0_22	Indieglut Lugh, a Lost Ground: a dim blue cave. A huge tree of glowing white, crystal-like branches stands at its heart, with ice-blue spikes hanging from the walls.
+
+# ---- Mac Anu districts (game units; north is the Chaos Gate) ----
+sector	k1_0_0_0	-7000 18500 7000 27000	Chaos Gate	The top of the town: the Chaos Gate, with the Save Shop and Kiosk beside it.
+sector	k1_0_0_0	-7000 1500 7000 18500	walkway to the Chaos Gate	A long raised walkway linking the Chaos Gate with the town centre below.
+sector	k1_0_0_0	-9500 -9500 9500 1500	town centre	The centre of Mac Anu, with a Warp Point and the Quest Shop.
+sector	k1_0_0_0	-26000 -13000 -9500 2000	Mercenary District	The western district, raised above the centre: the Equipment Shop, the Magic Item Shop, Dr. Kubo's house, an @HOME and a Warp Point.
+sector	k1_0_0_0	9500 -19000 26000 0	east side	The eastern streets by the water: the Material Shop, the DX Weapon Shop, Dr. Pao's house, an @HOME and a Warp Point.
+sector	k1_0_0_0	-9500 -26000 9500 -9500	south side	The southern streets: the Bike Shop, Dr. Kepel's house and a Warp Point.
+
+# ---- People: read once ever, at the start of the first scene they're in (movies introduce some themselves) ----
+char	IYOTEN	IYOTEN and Asta: two friendly-seeming players who offer to show a newcomer around The World.
+char	Asta	Asta: IYOTEN's partner, polite and eager to help.
+char	Haseo	Haseo, the Adept Rogue you play.
+char	Atoli	Atoli, a Harvest Cleric from the guild Moon Tree: small and gentle, short blonde hair under a big white hat marked with green curls, a teal dress and a cape of long white feather-like strips.
+char	Sakaki	Sakaki: a leader in the guild Moon Tree, smooth-spoken and self-righteous.
+char	Ovan	Ovan: Haseo's old guild master from the Twilight Brigade. Tall and calm, with tinted glasses, a long pale blue scarf, and a huge armored casing locked over his left arm.
+char	Bordeaux	Bordeaux: a player killer from the guild Kestrel. Dark skin, wild red-purple hair and face markings; loud, cruel and grinning.
+char	Negimaru	Negimaru: Bordeaux's sidekick in Kestrel.
+char	Silabus	Silabus, a Blade Brandier who runs the friendly little guild Canard: cheerful and kind.
+char	Gaspard	Gaspard, a Shadow Warlock in Canard and Silabus's best friend: eager, a little clumsy.
+char	Pi	Pi, a Tribal Grappler: long pink hair in braided tails, glasses, a white collar and red tie over a dark top, long legs wrapped in straps. Cool and stern.
+char	Kuhn	Kuhn, a Steam Gunner: long blue hair tied back under a yellow headwrap, blue swirl markings on his cheeks and an earring. Easygoing and flirtatious.
+char	Yata	Yata, a Macabre Dancer: leader of the guild Raven and of Project G.U., which works from its hidden room, the Serpent of Lore.
+char	Endrance	Endrance, the undefeated Emperor of the Arena: slender, long pale blue hair, a red cap decorated with roses, white fur at his shoulders and a long white coat. A white cat named Mia stays at his side.
+char	Death Grunty	Death Grunty: Canard's guild Grunty, a talking pig-like creature that runs the guild's shop.
+char	Antares	Antares: a gruff old veteran of the Arena who takes an interest in Haseo.
+char	Ogma	Ogma: a mysterious NPC who guards an old technique.
+char	Piros the 3rd	Piros the 3rd: a theatrical, self-styled hero hunting Tri-Edge, who speaks in grand speeches.
+char	Alkaid	Alkaid: a fierce Twin Blade fighter from the guild Icolo, with red hair and a white feather.
+char	Sirius	Sirius: the Emperor of the Holy Palace, another Arena champion; quiet and serious.
+char	Taihaku	Taihaku: the leader of the guild Icolo.
+char	Zelkova	Zelkova: the gentle guild master of Moon Tree.
+char	Kaede	Kaede: one of Moon Tree's Seven Counsel.
+char	Matsu	Matsu: Moon Tree's maverick, a rough fighter who plays by his own rules.
+char	Gabi	Gabi: the Arena's excitable announcer.
+char	Shino	Shino: Haseo's friend from the Twilight Brigade, the player Tri-Edge PKed. She looks very like Atoli.
+char	Dr. Pao	Dr. Pao: a researcher NPC who studies Lucky Animals and gives quests.
+char	Dr. Kubo	Dr. Kubo: a researcher NPC in the Mercenary District who studies Chim Chims.
+
+# ---- Story movies, Volume 1. Columns: name, text, people it introduces, its first subtitle (fallback start) ----
+movie	OP10000	Character creation, shown as orange holographic screens. Panels of stats flash past while rings of light spin around a figure being built: spiky white hair forms, red markings appear, and the movie ends on a close-up of a red eye with a red mark beneath it.
+movie	LP1000	The Volume 1 opening. Black ink blots spread across a white screen and turn into a grid of data. A cathedral stands black against a blazing golden sun. Circles of light spin, pink sparks scatter, and giant armored figures, the Avatars, flash past: one green, one bristling with blades. The credits roll over it.
+movie	MM10145	Inside the Beast Temple's stone halls, lit by torches. IYOTEN and Asta drop their act: they are player killers. Asta swings a huge spiked blade and the newcomer falls. Then a figure wrapped in blue light streaks through the hall and cuts them down: the Terror of Death has arrived.		MovieScenario00001
+movie	MM10210	Eight months later. Haseo at his strongest, the Terror of Death, hunting player killers: long silver hair, dark spiked armor with red claws at the shoulders and a red emblem on the chest.		MovieScenario00040
+movie	MM10220	Mac Anu in golden sunset. Haseo, in his Terror of Death armor, is stopped on the stairs by Sakaki, a man in white and silver robes, with a small girl beside him: Atoli, in a big white hat, a green dress and a white feathered cape. She looks just like someone Haseo lost, and he stares.	Atoli,Sakaki	MovieScenario00046
+movie	MM10230	Arche Koeln Waterfall: tall cliffs of carved stone in hazy light. Ovan waits by a glowing platform: tinted glasses, a long pale blue scarf, and a huge pale armored casing locked over his left arm. Haseo, in his dark spiked Terror of Death armor, faces him.	Ovan	MovieScenario00075
+movie	MM10240	The Hulle Granz Cathedral, where Shino was killed. Ovan and Haseo wait. A strange sound rings out, and Tri-Edge comes: a figure of blue flame. Haseo attacks with everything he has and is struck down.		MovieScenario00118
+movie	MM10325	Bordeaux grins over Haseo and Silabus. A flash of light, and a woman stands in it: Pi, long pink braids, glasses, a white collar and red tie, long legs wrapped in straps. She looks down at them, unimpressed.	Pi,Bordeaux	MovieScenario00145
+movie	MM10410	The Lost Ground: a dark, glittering cave. Atoli and Haseo see a pale man in a red cap with roses, a white cat at his side: Endrance. A black, shapeless thing, AIDA, comes for them. Kuhn leaps in, a glowing sign on his forehead, and calls his Avatar Magus, a giant green figure; it tears apart a pink, jellyfish-like mass of AIDA. Haseo kneels, shaken.	Kuhn,Endrance	MovieScenario00147
+movie	MM10510	Haseo stands before a giant round golden door, carved with rings of symbols. Blue lines of light race out across the wall from circle to circle until the door's centre blazes white and opens: the way into the Serpent of Lore.		MovieScenario00167
+movie	MM10610	Mac Anu at sunset. Haseo leans against a wall in the street. A young player in a huge dark green hat and striped stockings comes up to him, looking up nervously.		MovieScenario00173
+movie	MM10910	Lumina Cloth's Arena: a round stage under a huge full moon, a giant screen above it. In a burst of light the Emperor, Endrance, appears: long pale blue hair, a red cap with roses, a long white coat. The crowd watches from the stands.	Endrance	MovieScenario00176
+movie	MM10920	An Arena battle on sand marked with black brush-stroke symbols. Endrance glows pink and calls his Avatar: Macha, a towering figure of pink crystal and light. Haseo stares in shock as the attack sweeps over everyone.		MovieScenario00177
+movie	MM10930	Night in Lumina Cloth's streets. The player in the big dark hat, now bossy, gets right in Haseo's face; a sparkly frame of pink roses flashes up as a joke. Black blots of data drift, and a figure glows pink.		MovieScenario00194
+movie	MM11030	A great hall with tall arched windows and soft golden light. Atoli meets the shy player in the big dark green hat, who looks up at her pleadingly.		MovieScenario00216
+movie	MM11910	The Arena match seen on a monitor. A red sign with three white lights flares, light explodes, and Haseo's Avatar appears: Skeith, a huge dark-blue giant with wing-like fans spread from its shoulders. Pi and others watch on screens.		MovieScenario00226
+movie	MM12110	A grainy replay, like old video, of a misty field at night. A lone fighter in red faces a group of players. Red static tears across the picture, and a pale blue, ghostly figure flickers at the end.		MovieScenario00243
+movie	MM12310	Pi, with her long pink braids and glasses, stands with Haseo in a dark stone hall. A black blob of AIDA swells beside her and she is wrapped in pink light. A huge golden magic circle blazes, and Haseo's red, eye-shaped sign burns on his hand.		MovieScenario00252
+movie	MM12320	After the battle, in the dark hall, Haseo kneels holding Pi, limp in his arms, his face stricken. Two figures watch from behind.		MovieScenario00271
+movie	MM12810	The Arena under its giant screen. Alkaid, a red-haired fighter with a white feather in her hair, shouts. Haseo's red sign burns across his face, and Skeith swoops in.	Alkaid	MovieScenario00281
+movie	MM13020	Haseo, eyes glowing, calls Skeith. Skeith, red and jagged, slams into a green, leaf-like Avatar: Kuhn's Magus. Haseo screams as the power runs out of control.		MovieScenario00291
+movie	MM13030	Kuhn, his blue hair tied back under a yellow headwrap, watches as Skeith tears through Magus. Magus shatters into green sparks.
+movie	MM13250	The Arena: Endrance, glowing pink, faces Haseo. Black blots of AIDA spread and fade. Haseo stands calm, and the scene goes white.		MovieScenario00316
+movie	MM13420	A misty canyon of tall stone pillars. Atoli walks alone to a glowing orange cross-shaped mark burned into a pillar: Tri-Edge's sign. She reaches out, and light swallows her.
+movie	MM13430	A white void. Blue, flame-like data gathers into Tri-Edge: spiky blue hair under a reddish cap, blue skin with orange markings, a jagged-toothed grin. Haseo faces him, with Pi, Kuhn and Atoli behind.		MovieScenario00325
+movie	MM13440	The battle with Tri-Edge. Walls of data burst apart, Haseo is thrown down, and Tri-Edge glows blue. Pi signals, and everything ends in blinding light.		MovieScenario00336
+
+# ---- Story scenes (in the game engine): before their first line ----
+line	MainScenario00001	A newcomer has just logged in for the first time and stands in Mac Anu's golden evening light. Two players hurry over.
+event	pm10140	The party stands before the Beast Statue, a great stone statue of the god Folset, with a treasure chest at its feet.
+event	em10310	Haseo wakes up back in Mac Anu after Tri-Edge's attack, and he has changed: the Terror of Death armor is gone. Now he is a level 1 Adept Rogue: spiky white hair, red tattoo-like markings across his face, chest and arms, a bare midriff, and a black outfit strapped with buckles.
+event	pm10310	Haseo checks himself over in disbelief: new, weak equipment, and everything he had is gone.
+event	pm10315	In Mac Anu's streets, Haseo ducks out of sight as player killers from the guild Kestrel walk past.
+event	pm10320	In town, a small player runs straight into Haseo and they both go sprawling. His friend hurries over to apologise.
+event	pm10355	In the dungeon, Bordeaux and her Kestrel PKs block the way, weapons out, grinning at the newly weakened Haseo, Silabus and Gaspard.
+event	pm10360	Bordeaux's gang closes in for the kill on Haseo, Silabus and Gaspard. Pi has just stepped in between them.
+event	pm10370	Back in Mac Anu, Silabus and Gaspard talk with Haseo, and the Moon Tree cleric from before, Atoli, in her big white hat, comes up behind him.
+event	pm10410	Atoli greets Haseo, smiling, delighted he came.
+event	pm10420	A field at night under a bright moon. Atoli walks beside Haseo, chatting.
+event	pm10450	Atoli and Haseo follow a strange ringing sound to a mark glowing on the ground: Tri-Edge's sign.
+event	pm10455	A Lost Ground: a dim blue cave around an underground lake, a huge tree of glowing white, crystal-like branches at its heart.
+event	pm10460	In the cave, after the AIDA is gone. Kuhn checks on Haseo and Atoli, and Pi arrives.
+event	pm10505	In Mac Anu's Mercenary District, Kuhn greets Haseo with a big smile; Haseo glares back.
+event	pm10510	Inside Raven's guild home: Kuhn welcomes Haseo, and Pi is there too.
+event	pm10520	The Serpent of Lore, Raven's hidden administrator room. Yata is waiting there.
+event	pm10530	Kuhn catches up with Haseo after his meeting with Yata.
+event	pm10610	In Mac Anu, Gaspard runs into Haseo, again.
+event	pm10615	Silabus and Gaspard are busy with their guild's shop when Haseo comes by.
+event	pm10620	At Canard's guild shop, a counter in Mac Anu's Central District, Haseo, Atoli, Kuhn, Silabus and Gaspard talk over a sale.
+event	pm10720	A field, Great Cursed In-Laws. Pi and Kuhn have brought Haseo here to try to call his Avatar.
+event	pm10730	Haseo is down on one knee, worn out from trying. Kuhn and Pi stand over him.
+event	pm10810	Canard's guild home. Its guild Grunty, Death Grunty, a talking pig-like creature, waddles up to Haseo.
+event	pm10820	In front of the guild shop, the shy player in the big green hat, Bo, comes back to see Haseo.
+event	pm10910	Lumina Cloth, the Warring City: a city of tall towers and lights under a night sky and a full moon, home of the Arena. Silabus and Gaspard spot Haseo in the crowd.
+event	pm10920	In the Arena's stands, the crowd roars as the title match begins.
+event	pm10930	Down on the Arena floor stands the Emperor, Endrance.
+event	pm10945	The challengers fall all at once. The crowd goes silent.
+event	pm10955	In a dark alley beside the Arena, Ovan waits for Haseo.
+event	pm10957	Haseo corners Endrance alone.
+event	pm11005	Atoli, beaming, meets Haseo for another outing.
+event	pm11045	At the Beast Statue, Bordeaux is waiting for Haseo, with Sakaki and Matsu of Moon Tree nearby.
+event	pm11120	Canard's team waits in the Arena's lobby before its first match.
+event	pm11130	The Arena: the announcer works the crowd as the two teams take the floor.
+event	pm11140	After the match, Bordeaux shows up to sneer at Haseo.
+event	pm11210	The Hulle Granz Cathedral, where Shino fell. A figure leaps out in a grand pose: Piros the 3rd.
+event	pm11410	At the Arena, an old warrior, Antares, calls out to Haseo.
+event	pm11720	Kestrel's headquarters: a great hall with a raised throne. Bordeaux and her guild fill it.
+event	pm11810	Antares meets Haseo to teach him the way to more power.
+event	pm11820	An ancient figure, Ogma, speaks to Haseo.
+event	pm11910	The Arena's waiting room before the first round of the Demon Palace Tournament. Atoli looks at Haseo, worried.
+event	pm11930	The Arena floor, the crowd roaring. The first round of the Demon Palace Tournament: Haseo's team against Bordeaux's.
+event	pm11945	Haseo is down, beaten, and Bordeaux stands over him, laughing.
+event	pm11947	The Arena erupts: Haseo has won, with something no one has seen before.
+event	pm11955	After the match, Haseo runs to Kuhn, thrilled, and Kuhn is furious.
+event	pm12110	The Serpent of Lore. Yata and Pi are waiting for Haseo.
+event	pm12225	Icolo's headquarters: Antares greets Sirius, a quiet Arena Emperor, and Alkaid and her guild's leader Taihaku are there.
+event	pm12310	Raven's home. Pi is waiting for Haseo, impatient.
+event	pm12320	A dungeon where AIDA has been detected. Pi leads Haseo, giving orders.
+event	pm12355	A gentle player, Zelkova, stands over Pi, worried she was hurt protecting him.
+event	pm12420	Moon Tree's headquarters. Its leaders, the Seven Counsel, wait for Haseo.
+event	pm12520	The Arena: Haseo's second-round match against Moon Tree.
+event	pm12610	The Hulle Granz Cathedral. Yata and Ovan stand together, talking quietly.
+event	pm12720	Lumina Cloth: Antares and Haseo come upon Alkaid confronting Endrance.
+event	pm12840	The Arena's semifinal: Haseo's team against Alkaid's.
+event	pm12920	Haseo arrives somewhere unexpected and finds Sakaki with Atoli.
+event	pm13020	The final of the Demon Palace Tournament. Haseo faces Kuhn on the Arena floor.
+event	pm13027	Kuhn lies hurt after the fight. Haseo stands over him, shaken.
+event	pm13210	The title match. The Arena is packed, every guild watching, as Endrance and Haseo take the floor.
+event	pm13230	Haseo finds himself in a strange, empty place inside Endrance's heart, alone with him.
+event	pm13270	Back in the Arena. No one in the crowd saw what really happened.
+event	pm13320	The crowning ceremony on a ship: the Isle of Kings, Ibrasel. An announcer in a blue suit celebrates the new champion.
+event	pm13340	On a balcony away from the party, Atoli sits alone. Ovan comes to her.
+event	pm13410	The Serpent of Lore: Yata, with Ovan's message.
+event	pm13440	Morrigu Barrow: a misty canyon of tall stone pillars. Haseo finds Atoli.
+
+# ---- Dungeon looks, told when the game first names the floor (TEMPLE or CAVE floor names) ----
+theme	temple	A temple dungeon: a Japanese-style shrine. Indoor halls and long corridors, with covered walkways and temple gardens between the buildings.
+theme	cave	A cave dungeon: rough rock tunnels and chambers underground, lit dimly.
+area	k5_0_0_23	Indieglut Lugh.
+kind	k1room	Inside a building in town: one room. The way out is where you came in, listed as Exit.
+area	k1_0_0_2	Canard's @HOME: the guild's own room, small and homely. Death Grunty, the guild's pig-like Grunty, keeps it; talk to him for the guild shop and the guild's menus. The way out is listed as Exit.
+area	k1_0_0_24	Raven's @HOME: the guild hall of Raven, the front for G.U., more formal and grand than Canard's. The way out is listed as Exit.

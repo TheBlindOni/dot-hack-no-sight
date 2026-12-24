@@ -1,0 +1,11 @@
+ccGobjGimTown01Door	Door	2	-8725	-168	@HOME
+ccGobjGimChaosGate	Warp	0	0	100	Chaos Gate
+ccGobjGimTownWarp	Warp	-985	10450	400	Warp Point
+ccGobjGimTownWarp	Warp	1015	10450	400	Warp Point
+ccGobjNpc	Person	-2533	754	57	Save Shop
+ccGobjNpc	Person	-210	9560	400	Antares
+ccGobjNpc	Person	2526	760	57	Material Shop
+ccGobjNpc	Person	-1967	7642	-602	Black Market
+ccGobjNpc	Person	-310	-8500	-168	Gatekeeper
+ccGobjNpc	Person	300	-8500	-168	Gatekeeper
+ccGobjNpc	Person	-10	9855	400	Reception

@@ -1,0 +1,12 @@
+bin/
+obj/
+lib/
+*.log
+# Game data and dumps never go in this repo
+NoSightDump/
+Events.txt
+*.gpr
+*.rep/
+# Third-party binaries come from the released mod, not from here
+*.dll
+*.wav

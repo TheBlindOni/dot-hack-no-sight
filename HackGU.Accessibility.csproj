@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    dot hack No Sight (.hack//N.S.), a Reloaded-II mod for .hack//G.U. Last Recode.
+    This project file was rebuilt for the public repo from what the code uses. It has not been
+    built from this repo yet; if a package version is off, the error will say which.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net9.0-windows</TargetFramework>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>HackGU.Accessibility</AssemblyName>
+    <RootNamespace>HackGU.Accessibility</RootNamespace>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="tools/**" />
+    <PackageReference Include="Reloaded.Mod.Interfaces" Version="2.4.0" ExcludeAssets="runtime" />
+    <PackageReference Include="Reloaded.SharedLib.Hooks" Version="1.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Amethyst's FF7 accessibility shared library. Not in this repo: copy it from the
+         released mod (Reloaded-II\Mods\HackGU.Accessibility) into lib\. -->
+    <Reference Include="FF7.Accessibility.Shared">
+      <HintPath>lib\FF7.Accessibility.Shared.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="mod\**\*" CopyToOutputDirectory="PreserveNewest" LinkBase="." />
+  </ItemGroup>
+</Project>

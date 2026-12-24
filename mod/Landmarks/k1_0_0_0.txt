@@ -1,0 +1,34 @@
+ccGobjGimTown01Door	Door	0	19435	1200	Door
+ccGobjGimTown01Door	Door	19205	-5800	110	Material Shop
+ccGobjGimTown01Door	Door	-18800	-4999	216	@HOME
+ccGobjGimTown01Door	Door	-14600	-2398	510	Equipment Shop
+ccGobjGimTown01Door	Door	-17862	-2938	510	Magic Item Shop
+ccGobjGimTown01Door	Door	16550	-7004	110	Dr. Pao's House
+ccGobjGimTown01Door	Door	15183	-14599	110	DX Weapon Shop
+ccGobjGimTown01Door	Door	-12180	-5400	510	Dr. Kubo's House
+ccGobjGimTown01Door	Door	4198	-17072	110	Dr. Kepel's House
+ccGobjGimTownWarp	Warp	-1000	18150	1000	Warp Point
+ccGobjGimTownWarp	Warp	3995	-625	0	Warp Point
+ccGobjGimTownWarp	Warp	-17715	-3850	400	Warp Point
+ccGobjGimTownWarp	Warp	17005	-8250	0	Warp Point
+ccGobjGimTownWarp	Warp	-2150	-17450	0	Warp Point
+ccGobjGimChaosGate	Warp	0	23415	1225	Chaos Gate
+ccGobjGimTown01Door	Door	20427	-14600	110	@HOME
+ccGobjGimTown01Door	Door	600	-16825	-0	Bike Shop
+ccGobjNpc	Person	4901	-2909	133	Quest Shop
+ccGobjNpc	Person	-18710	-5250	244	Gatekeeper
+ccGobjNpc	Person	-1431	-1073	-0	Quest Shop
+ccGobjNpc	Person	-1337	-778	-0	Quest Shop
+ccGobjNpc	Person	-1244	-487	-0	Quest Shop
+ccGobjNpc	Person	-1147	-183	-0	Quest Shop
+ccGobjNpc	Person	-1051	117	-0	Quest Shop
+ccGobjNpc	Person	-956	413	0	Quest Shop
+ccGobjNpc	Person	-860	713	0	Quest Shop
+ccGobjNpc	Person	-2360	-4417	0	Quest Shop
+ccGobjNpc	Person	4800	-20600	300	Wise Grunty
+ccGobjNpc	Person	2282	-8998	300	Melo Grunty
+ccGobjNpc	Person	17800	-17400	200	Gao Grunty
+ccGobjNpc	Person	17679	-17805	200	Gao Grunty
+ccGobjNpc	Person	-1380	22057	1240	Save Shop
+ccGobjNpc	Person	1390	22075	1240	Kiosk
+ccGobjNpc	Person	5	430	19	Gaspard

@@ -1,0 +1,41 @@
+char:Haseo
+sector:k1_0_0_0:Chaos Gate
+sector:k1_0_0_0:walkway to the Chaos Gate
+sector:k1_0_0_0:town centre
+sector:k1_0_0_0:south side
+sector:k1_0_0_0:Mercenary District
+char:Gaspard
+char:Silabus
+char:Pi
+char:Atoli
+char:Kuhn
+char:Dr. Kubo
+char:Dr. Pao
+area:k1_0_0_0
+area:k3
+area:k5_0_0_22
+char:Endrance
+area:k5
+char:Yata
+area:k1
+char:Piros the 3rd
+sector:k1_0_0_0:east side
+char:Death Grunty
+char:Ovan
+area:k1_0_0_2
+area:k4
+char:Bordeaux
+char:Sakaki
+char:Matsu
+char:Antares
+char:Negimaru
+char:Gabi
+char:Ogma
+area:k1_0_0_24
+area:k1room
+char:Sirius
+char:Taihaku
+char:Alkaid
+char:Zelkova
+char:Kaede
+char:Shino

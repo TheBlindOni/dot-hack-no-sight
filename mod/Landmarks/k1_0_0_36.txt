@@ -1,0 +1,3 @@
+ccGobjNpc	Person	2	-605	39	DX Weapon Shop
+ccGobjNpc	Person	577	-78	37	DX Armor Shop
+ccGobjGimTown01Door	Door	0	476	-1	Door

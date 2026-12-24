@@ -1,0 +1,40 @@
+npcName_025	Death Grunty
+npcName_027	Reception
+npcName_029	Wise Grunty
+npcName_030	Melo Grunty
+npcName_031	Gao Grunty
+npcName_041	Bikman
+npcName_042	Dingo
+npcName_045	Habuzi
+npcName_046	Ankh
+npcName_047	Krewhaha
+npcName_048	Ogma
+npcName_049	Blue Suit
+npcName_051	Marel
+npcName_094	Dr. Kepel
+npcName_097	Dr. Pao
+npcName_098	Dr. Kubo
+spcName_000_A	Haseo
+spcName_001_A	Atoli
+spcName_002_A	Kuhn
+spcName_003_A	Pi
+spcName_004_A	Silabus
+spcName_005_A	Gaspard
+spcName_006_A	Piros the 3rd
+spcName_007_A	Alkaid
+spcName_009_A	Endrance
+spcName_010_A	Antares
+spcName_011_A	Matsu
+spcName_012_A	Yata
+spcName_013_A	Ovan
+spcName_014_A	Zelkova
+spcName_015_A	Taihaku
+spcName_016_A	Gabi
+spcName_017_A	Shino
+spcName_018_A	Sirius
+spcName_019_A	IYOTEN
+spcName_020_A	Asta
+spcName_022_A	Bordeaux
+spcName_023_A	Sakaki
+spcName_024_A	Kaede
+spcName_030_A	Negimaru

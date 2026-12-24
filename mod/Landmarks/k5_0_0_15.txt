@@ -1,0 +1,7 @@
+ccGobjGimPlatform	Lift	0	-1200	36	Platform
+ccGobjNpc	Person	0	7685	1240	Gao Grunty
+ccGobjGimPlatform	Lift	0	350	402	Platform
+ccGobjGimTown01Door	Door	8	-6476	436	Door
+ccGobjNpc	Person	-541	-5910	402	Melo Grunty
+ccGobjGimTownWarp	Warp	-0	-0	109	Warp Point
+ccGobjGimTown01Door	Door	0	-2412	2	Door

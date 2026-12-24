@@ -1,0 +1,1 @@
+ccGobjGimPlatform	Lift	-1045	-1143	0	Platform

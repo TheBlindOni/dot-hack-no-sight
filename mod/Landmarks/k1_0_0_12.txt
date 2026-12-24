@@ -1,0 +1,1 @@
+ccGobjNpc	Person	0	1569	13	Wise Grunty

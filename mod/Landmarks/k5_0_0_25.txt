@@ -1,0 +1,2 @@
+ccGobjGimPlatform	Lift	0	-3600	0	Platform
+ccGobjGimTown01Door	Door	0	3605	200	Door

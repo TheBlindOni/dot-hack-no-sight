@@ -1,0 +1,4 @@
+ccGobjGimTownWarp	Warp	-0	-0	109	Warp Point
+ccGobjGimTown01Door	Door	0	-2412	2	Door
+ccGobjGimTown01Door	Door	8	-6476	436	Door
+ccGobjGimTownWarp	Warp	-1	-4800	-25	Warp Point

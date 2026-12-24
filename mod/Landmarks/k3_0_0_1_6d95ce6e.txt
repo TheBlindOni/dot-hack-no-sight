@@ -1,0 +1,1 @@
+ccGobjGimItemRoomDoor2	Door	0	-2400	0	Inner Door

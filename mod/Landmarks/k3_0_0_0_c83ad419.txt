@@ -1,0 +1,3 @@
+ccGobjGimPlatform	Lift	29600	36000	112	Platform
+ccGobjGimPlatform	Lift	20000	23200	112	Platform
+ccGobjGimPlatform	Lift	44000	45600	112	Platform

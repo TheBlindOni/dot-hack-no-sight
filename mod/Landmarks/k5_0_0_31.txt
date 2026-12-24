@@ -1,0 +1,27 @@
+ccGobjGimTownWarp	Warp	-0	-0	109	Warp Point
+ccGobjGimTown01Door	Door	0	-2412	2	Door
+ccGobjGimTown01Door	Door	8	-6476	436	Door
+ccGobjGimTownWarp	Warp	-1	-4800	-25	Warp Point
+ccGobjGimPlatform	Lift	-835	-200	-0	Platform
+ccGobjNpc	Person	2431	1267	291	Captain
+ccGobjNpc	Person	2487	1603	290	Captain
+ccGobjNpc	Person	2539	1941	290	Captain
+ccGobjNpc	Person	2590	2279	290	Captain
+ccGobjNpc	Person	2646	2643	290	Captain
+ccGobjNpc	Person	2697	2981	290	Captain
+ccGobjNpc	Person	2753	3344	290	Captain
+ccGobjNpc	Person	2829	3732	290	Captain
+ccGobjNpc	Person	2931	4120	290	Captain
+ccGobjNpc	Person	3025	4482	290	Captain
+ccGobjNpc	Person	3127	4869	290	Captain
+ccGobjNpc	Person	3228	5256	290	Captain
+ccGobjNpc	Person	3322	5617	290	Captain
+ccGobjNpc	Person	3423	6003	290	Captain
+ccGobjNpc	Person	3554	6388	290	Captain
+ccGobjNpc	Person	3664	6671	290	Captain
+ccGobjNpc	Person	3774	6953	290	Captain
+ccGobjNpc	Person	3893	7260	290	Captain
+ccGobjNpc	Person	4003	7542	290	Captain
+ccGobjNpc	Person	4123	7849	290	Captain
+ccGobjNpc	Person	4242	8156	290	Captain
+ccGobjNpc	Person	4362	8462	290	Captain

@@ -1,0 +1,1 @@
+ccGobjGimPlatform	Lift	16800	42400	112	Platform

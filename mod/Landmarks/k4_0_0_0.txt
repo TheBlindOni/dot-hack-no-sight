@@ -1,0 +1,8 @@
+ccGobjGimPlatformD	Lift	47900	41600	0	Platform
+ccGobjGimDungeonDoor	Door	31550	41600	0	Steam Door
+ccGobjGimDungeonDoor	Door	31550	30400	0	Steam Door
+ccGobjGimDungeonDoor	Door	41150	30400	0	Steam Door
+ccGobjGimDungeonDoor	Door	23550	30400	0	Steam Door
+ccGobjGimDungeonDoor	Door	18050	41600	0	Steam Door
+ccGobjGimPlatformD	Lift	44700	51200	0	Platform
+ccGobjGimPlatformD	Lift	13450	49204	-450	Platform

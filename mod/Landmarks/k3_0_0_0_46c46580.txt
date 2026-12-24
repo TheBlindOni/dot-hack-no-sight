@@ -1,0 +1,6 @@
+ccGobjGimPlatform	Lift	26400	37600	112	Platform
+ccGobjGimWPStart	Warp	24800	45800	100	Warp Point
+ccGobjGimWPStart	Warp	24800	42200	100	Warp Point
+ccGobjGimPlatform	Lift	26400	50400	112	Platform
+ccGobjGimPlatform	Lift	28000	29600	112	Platform
+ccGobjGimPlatform	Lift	29600	13600	112	Platform

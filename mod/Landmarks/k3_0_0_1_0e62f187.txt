@@ -1,0 +1,3 @@
+ccGobjGimItemRoomDoor2	Door	0	-2400	0	Inner Door
+ccGobjGimTown01Door	Door	40800	19090	-845	Inner Door
+ccGobjGimItemRoomDoor	Door	40800	24330	330	Temple Gate

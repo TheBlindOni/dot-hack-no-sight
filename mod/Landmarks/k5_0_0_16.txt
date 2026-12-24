@@ -1,0 +1,2 @@
+ccGobjGimPlatform	Lift	0	-1200	36	Platform
+ccGobjNpc	Person	0	7685	1240	Gao Grunty

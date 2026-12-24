@@ -1,0 +1,3 @@
+ccGobjGimTown01Door	Door	24800	14290	-845	Inner Door
+ccGobjGimItemRoomDoor	Door	24800	19530	330	Temple Gate
+ccGobjGimItemRoomDoor2	Door	0	-2400	0	Inner Door

@@ -1,0 +1,5 @@
+ccGobjGimPlatform	Lift	15200	29600	112	Platform
+ccGobjGimTown01Door	Door	40800	17490	-845	Inner Door
+ccGobjGimItemRoomDoor	Door	40800	22730	330	Temple Gate
+ccGobjGimPlatform	Lift	24800	31200	112	Platform
+ccGobjGimPlatform	Lift	39660	23600	60	Platform

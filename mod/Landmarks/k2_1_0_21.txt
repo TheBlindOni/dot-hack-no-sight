@@ -1,0 +1,1 @@
+ccGobjGimTownWarp	Warp	-7	718	0	Warp Point
