@@ -36,6 +36,7 @@ public class Program : IMod
         Logger.Start(log, true);
         Logger.Info("Mod", $"{modConfig.ModName} {modConfig.ModVersion} starting in {Environment.ProcessPath}");
         Speech.Start(ModDirectory);
+        PadNames.Detect();   // before the first line that names a button
         // Steam copies only (0.9.66): a pirated copy gets one spoken line and nothing else.
         if (!Genuine.Check(out string gwhy))
         {

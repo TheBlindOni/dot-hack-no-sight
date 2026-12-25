@@ -2919,6 +2919,9 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 
 **Changed:**
 - **GameText.cs:** half tags are dropped; other "<" and ">" stay. One button press or cursor move cuts older speech once, and what follows from it is queued. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. New Game's mode is named from its help line's key (title_newgame_h004 goes with title_newgame_004), not from colours, and both are said together.
+- **GameText.cs, party screen:** the member under the cursor is said at once with job and status ("Asta, Edge Punisher, in your party"). Before, only the job was said, about half a second late, and not at all when the same job had been read in the last 10 seconds. The name comes from the details box, by its drawing position, and the status still from the row's colour: stopgaps until the screen's real cursor is hooked.
+- **GameText.cs:** the row logging from Change 76 is gone (it ran on every text drawn), and a Yes/No box drawn without answers (Adjust Display) isn't read as "Yes".
+- **PadNames:** Detect and the icon names are connected, as in the released 0.9.68.
 - **Choice.cs:** choices go through the same cleaning.
 - **Program.cs, Navigator.cs:** the start line says how to switch the 3D sound on, and so does "beacon on" while it is off.
 - **ModConfig.json:** the description lists the controls and where README.txt is.

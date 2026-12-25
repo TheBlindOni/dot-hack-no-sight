@@ -43,12 +43,10 @@ internal static class GameText
     [Function(CallingConventions.Microsoft)]
     public delegate long Draw2Fn(IntPtr font, IntPtr arg, IntPtr text, int length);
     private static readonly ConcurrentQueue<(string Text, int Colour)> Drawn = new();
-    private static readonly ConcurrentQueue<(string Text, string State)> DiagDraw = new();
     // Where short texts are drawn (font state +0x18 x, +0x1C y): for menus whose cursor is a pair of brackets
     // drawn round the current row's value (Game Options: "[ ON ]" in colour CBFF5A), see BracketRow.
     private static readonly ConcurrentQueue<(string Text, float X, float Y, int Colour)> Placed = new();
     private static string _bracketSaid = ""; private static long _bracketAt;
-    private static readonly Dictionary<string, string> _diagLast = new();
     // The font state pointer: the game sets the text colour in its first 32-bit word (low 24 bits RGB)
     // before measuring and drawing. Found per part by the code that sets it ("and eax, 0xFFFFFF; xor [reg], eax").
     private static IntPtr _fontGlobal;
@@ -348,18 +346,6 @@ internal static class GameText
                 }
             }
         }
-        // Rows of colourless lists: their draw state, when it changes, to find which row is the cursor's.
-        while (DiagDraw.TryDequeue(out var dd))
-        {
-            if (!KeyOfText.TryGetValue(dd.Text, out var dk)) continue;
-            bool row = (dk.StartsWith("bbs-", StringComparison.Ordinal) && dk.EndsWith("_2title")) || dk.StartsWith("spcName_", StringComparison.Ordinal)
-                       || dk.StartsWith("pcName_", StringComparison.Ordinal) || (dk.StartsWith("TW", StringComparison.Ordinal) && dk.EndsWith("_1name"));
-            if (!row) continue;
-            if (_diagLast.TryGetValue(dk, out var was) && was == dd.State) continue;
-            _diagLast[dk] = dd.State;
-            Logger.Info("RowDraw", $"{dk} | {dd.State}");
-        }
-        while (DiagDraw.Count > 5000 && DiagDraw.TryDequeue(out _)) { }
         // Greeting card recipients ("To"): the Mail Station's shorts at 0x1E8 to 0x1EE, logged; 0x1EA read as
         // the row under the cursor while the "To" list (keys profile000_1name...) is on screen.
         while (Mail.Greet.TryDequeue(out var gm))
@@ -408,6 +394,7 @@ internal static class GameText
                 if (!fresh && kv.Key == _lastHl) continue;
                 if (KeyOfText.TryGetValue(kv.Key, out var mk0) && mk0.StartsWith("MIDX_MAIN_", StringComparison.Ordinal)) continue;   // said with its help line
                 if (mk0 != null && IsModeName(mk0)) continue;   // so are New Game's modes
+                if (mk0 != null && now - _partyAt < 1000 && PartyOwn(mk0)) continue;   // read by PartyCursor
                 // A number alone in its own colour (Equipment's level column: "18", "3") is no cursor (0.9.38).
                 if (!HasLetter(Clean(kv.Key)) && !kv.Key.StartsWith("<icon")) continue;
                 // A line typing itself out in its own colour is a new text each time it grows, and each one cut off the
@@ -481,7 +468,7 @@ internal static class GameText
             Logger.Info("Shown", (KeyOfText.TryGetValue(d, out var k) ? k + " = " : "") + Escape(d) + (now2.TryGetValue(d, out int col) && col != int.MinValue ? $" (colour {col:X6})" : ""));
             // A story conversation starting (a MainScenario line): note who Haseo is talking to (Navigator.NoteTalk).
             if (KeyOfText.TryGetValue(d, out var talkKey) && talkKey.StartsWith("MainScenario", StringComparison.Ordinal)) { try { Navigator.NoteTalk(); } catch { } }
-            if (d == highlight || (k != null && IsModeName(k))) continue;
+            if (d == highlight || (k != null && (IsModeName(k) || (now - _partyAt < 1000 && PartyOwn(k))))) continue;
             string clean = Clean(d);
             // A shop's help line follows its cursor: put the item's name in front ("itemName00022" goes with
             // "item_022_1name"), since only the help line changes as the cursor moves.
@@ -622,6 +609,7 @@ internal static class GameText
         if (count > 0 && now - _lastCountLog > 5000) { _lastCountLog = now; Logger.Info("Draw", $"{count} text draws in the last pump"); }
         if (bracket != null && !batch.Contains(bracket)) { batch.Insert(0, bracket); cursorMoved = true; }
         if (MemberSay != null) { batch.Insert(0, MemberSay); MemberSay = null; cursorMoved = true; }
+        if (PartySay != null) { batch.Insert(0, PartySay); PartySay = null; cursorMoved = true; }
         if (_panelPending != null)
         {
             string ps = $"{_panelPending} panel";   // its skill is read by the help line that follows
@@ -774,24 +762,32 @@ internal static class GameText
     // the member name drawn most often (0.9.40 log: Atoli at 92,38 and 140,28 besides her list row).
     // Haseo (spcName_000, the HUD) doesn't count.
     public static string PartyMember = "", PartyStatus = "";
-    private static void PartyCursor(List<(string Text, float X, float Y, int Colour)> all)
+    // The details box draws the name of the member under the cursor at height 38, above the job; the list's own rows
+    // are at 28, 53 and so on (0.9.69 log: it matched every one of seven moves, with two members in the list, where
+    // counting how often a name is drawn needs three). Said at once, with job and status, as the cursor moves.
+    private static void PartyCursor(List<(string Text, float X, float Y, int Colour)> all, List<string> order, long now)
     {
-        var counts = new Dictionary<string, int>();
-        // The latest frames only (the cursor may have moved during this pump).
-        foreach (var p in all.Skip(all.Count / 2))
-            if (KeyOfText.TryGetValue(p.Text, out var k) && k.StartsWith("spcName_", StringComparison.Ordinal) && k != "spcName_000_A")
-                counts[p.Text] = counts.TryGetValue(p.Text, out var c) ? c + 1 : 1;
-        if (counts.Count < 3) return;
-        var top = counts.OrderByDescending(kv => kv.Value).ToList();
-        if (top[0].Value >= top[1].Value * 2)
+        if (!order.Any(t => t.Contains("Join/Leave", StringComparison.Ordinal))) { if (now - _partyAt > 1000) _partySaid = ""; return; }
+        _partyAt = now;
+        string raw = "", job = "";
+        foreach (var p in all)
         {
-            PartyMember = Clean(top[0].Key);
-            // Its colour in the list: 76E1FF in the party, 767676 can't come now, white free to invite
-            // (0.9.40 log: Kuhn, Silabus, Gaspard and Piros grey; Pi blue after joining).
-            var cols = all.Where(p => p.Text == top[0].Key).Select(p => p.Colour & 0xFFFFFF).ToList();
-            PartyStatus = cols.Contains(0x76E1FF) ? "in your party" : cols.Contains(0x767676) ? "not available" : "available";
+            if (!KeyOfText.TryGetValue(p.Text, out var k)) continue;
+            if (k.StartsWith("spcName_", StringComparison.Ordinal) && MathF.Abs(p.Y - 38f) < 1f) { raw = p.Text; job = ""; }
+            else if (k.StartsWith("jobName_", StringComparison.Ordinal)) job = Clean(p.Text);
         }
+        if (raw.Length == 0 || job.Length == 0) return;   // caught between two frames: the next pump has both
+        PartyMember = Clean(raw);
+        // The colour of its row in the list: 76E1FF in the party, 767676 can't come now, white free to invite
+        // (0.9.40 log: Kuhn, Silabus, Gaspard and Piros grey; Pi blue after joining). The last row drawn counts.
+        int row = all.Where(p => p.Text == raw && MathF.Abs(p.Y - 38f) >= 1f && p.X >= 100f).Select(p => p.Colour & 0xFFFFFF).LastOrDefault(-1);
+        PartyStatus = row switch { 0x76E1FF => "in your party", 0x767676 => "not available", 0xFFFFFF => "available", _ => "" };
+        string line = $"{PartyMember}, {job}" + (PartyStatus.Length > 0 ? ", " + PartyStatus : "");
+        if (line == _partySaid) return;
+        _partySaid = line; PartySay = line;
+        Logger.Info("Party", $"cursor on {line}; drawn: {string.Join(" | ", order.TakeLast(40))}");
     }
+    private static string _partySaid = ""; private static string? PartySay; private static long _partyAt;
 
     private static string? BracketRow(long now, List<string> order)
     {
@@ -799,7 +795,7 @@ internal static class GameText
         while (Placed.TryDequeue(out var p)) all.Add(p);
         try { MemberPick(all, now); } catch { }
         try { TriggerSkill(all); } catch { }
-        try { PartyCursor(all); } catch { }
+        try { PartyCursor(all, order, now); } catch { }
         var idx = new List<int>();
         for (int i = 0; i < all.Count; i++) if (all[i].Text == "[") idx.Add(i);
         if (idx.Count == 0) { if (all.Count > 0 && now - _bracketAt > 3000) _bracketSaid = ""; return null; }
@@ -874,6 +870,7 @@ internal static class GameText
     // The colours can't tell: the chosen mode is drawn black (000000) and the other grey (666666), and the highlight
     // took the grey one, so Normal Game and Cheat Mode were read the wrong way round.
     private const string ModeKey = "title_newgame_";
+    private static bool PartyOwn(string key) => key.StartsWith("spcName_", StringComparison.Ordinal) || key.StartsWith("jobName_", StringComparison.Ordinal) || key == "MHLP_CMN_EXP_PRINT2";
     private static bool IsModeName(string key) => key.Length == ModeKey.Length + 3 && key.StartsWith(ModeKey, StringComparison.Ordinal) && char.IsDigit(key[ModeKey.Length]);
     // Community Forum posts are drawn as loose lines. The post they belong to (its key "bbs-..._3body") gives its
     // title ("_2title") and writer ("_1nickname"), said before the post's first line. Returns true if any
@@ -952,7 +949,8 @@ internal static class GameText
         try { var t = p == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(p); return string.IsNullOrEmpty(t) ? fallback : Clean(t); } catch { return fallback; }
     }
 
-    private static string IconName(string icon) => icon.ToUpperInvariant() switch
+    private static string IconName(string icon) => PadNames.B(IconWord(icon));
+    private static string IconWord(string icon) => icon.ToUpperInvariant() switch
     {
         "OK" => "Confirm button", "CANCEL" => "Cancel button", "SQUARE" => "Square button", "TRIANGLE" => "Triangle button",
         _ => icon + " button"
@@ -993,14 +991,6 @@ internal static class GameText
                         Drawn.Enqueue((s, f == IntPtr.Zero ? int.MinValue : (*(int*)f & 0xFFFFFF)));
                     if (!string.IsNullOrEmpty(s) && s.Length < 80 && f != IntPtr.Zero && ((long)f & 3) == 0 && Placed.Count < 4000)
                         Placed.Enqueue((s, *(float*)((byte*)f + 0x18), *(float*)((byte*)f + 0x1C), *(int*)f));   // full ARGB: alpha marks a picked member
-                        // Finding cursors that have no colour (forum lists, party, Skill Trigger): the font state's
-                        // first 48 bytes and the second argument, logged for rows of those screens (see Pump).
-                        if (s.Length < 80 && f != IntPtr.Zero && ((long)f & 3) == 0)
-                        {
-                            var sb = new System.Text.StringBuilder(110);
-                            for (int i = 0; i < 12; i++) sb.Append(((uint*)f)[i].ToString("X8")).Append(' ');
-                            DiagDraw.Enqueue((s, sb.ToString() + "a=" + ((long)a).ToString("X")));
-                        }
                 }
             }
             catch { }
@@ -1072,7 +1062,8 @@ internal static class GameText
         IHook<YesNoFn>? hook = null;
         YesNoFn detour = (a1, a2, a3, a4, a5, a6, a7, a8, y, n, lit) =>
         {
-            _yesText = y; _noText = n; _yesNoSel = lit; _yesNoSeen = Environment.TickCount64;
+            // Adjust Display draws this box with no answers in it; there is nothing to choose, so nothing to read.
+            if (y != IntPtr.Zero && n != IntPtr.Zero) { _yesText = y; _noText = n; _yesNoSel = lit; _yesNoSeen = Environment.TickCount64; }
             hook!.OriginalFunction(a1, a2, a3, a4, a5, a6, a7, a8, y, n, lit);
         };
         hook = Program.Hooks!.CreateHook(detour, addr).Activate();
