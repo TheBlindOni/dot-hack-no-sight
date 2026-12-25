@@ -283,11 +283,12 @@ internal static class GameText
         Choice.Poll();
         Menu.Poll();
         // Choice window: the line under the cursor, the moment it moves (spoken first, cutting older speech).
-        bool choiceCut = false;
+        bool choiceCut = false; string? newest = null;
         while (Choice.Say.TryDequeue(out var ch))
         {
             choiceCut |= ch.Cut;
-            if (ch.Cut) { batch.Remove(ch.Text); batch.Insert(0, ch.Text); } else if (!batch.Contains(ch.Text)) batch.Add(ch.Text);
+            // Two moves in one pump: only the newest is said (No, then Yes was read "Yes", "No").
+            if (ch.Cut) { if (newest != null) batch.Remove(newest); newest = ch.Text; batch.Remove(ch.Text); batch.Insert(0, ch.Text); } else if (!batch.Contains(ch.Text)) batch.Add(ch.Text);
         }
         string? boxSaid = box;
         // True when this pump's first line is a cursor's: that always cuts off older speech (see the end of Pump).
@@ -399,8 +400,8 @@ internal static class GameText
                 if (!HasLetter(Clean(kv.Key)) && !kv.Key.StartsWith("<icon")) continue;
                 // A line typing itself out in its own colour is a new text each time it grows, and each one cut off the
                 // last. It isn't a cursor: it waits below, like other typed text, until it has stopped growing.
-                if (fresh && _lastHl != null && !now2.ContainsKey(_lastHl) && Clean(_lastHl) is { Length: > 0 } was0
-                    && Clean(kv.Key) is var grown && grown.Length > was0.Length && grown.StartsWith(was0, StringComparison.Ordinal)) continue;
+                if (fresh && _lastHl != null && now - _growAt < 1500 && !now2.ContainsKey(_lastHl) && Clean(_lastHl) is { Length: > 0 } was0
+                    && Clean(kv.Key) is var grown && grown.Length > was0.Length && grown.StartsWith(was0, StringComparison.Ordinal)) { _growAt = now; continue; }
                 if ((changed || fresh) && Clean(kv.Key).Length > 0) { highlight = kv.Key; break; }
             }
         // Skill Trigger: the four face-button icons, the chosen panel's white and the rest grey (909090).
@@ -419,7 +420,7 @@ internal static class GameText
         // so a quick scroll doesn't read the last person's profile after the next name (TheBlindOni: "address seems to
         // need to catch up to itself").
         if (highlight != null && highlight != _lastHl) foreach (var k in Pending.Keys.ToList()) if (now - Pending[k] > 150) { Pending.Remove(k); PendingSeq.Remove(k); }
-        if (highlight != null) _lastHl = highlight;
+        if (highlight != null) { _lastHl = highlight; _growAt = now; }
         foreach (var kv in now2) LastColour[kv.Key] = kv.Value;
         if (now2.Count > 0) { var set = new HashSet<string>(); foreach (var k in now2.Keys) set.Add(Clean(k)); DrawnNow = set; DrawnAt = now; }
         if (highlight != null)
@@ -640,12 +641,13 @@ internal static class GameText
             }
         }
         foreach (var t in screenSay) { Logger.Info("Screens", t); if (!batch.Contains(t)) batch.Add(t); }
-        // One button press cuts older speech once. What follows from the same press (the help line of the item just
-        // named, drawn a moment later) is queued behind it: it used to cut the item's name off.
-        bool sameMove = now - _cutAt < 700 && Pad.PressedAt <= _cutAt;
+        // A cursor's line always cuts older speech. When it only names the item, the next text is that item's help line,
+        // drawn a moment later: it is queued behind the name, which it used to cut off. Any other first line cuts.
+        bool helpOfNamed = !cursorMoved && now - _namedAt < 1500;
+        if (batch.Count > 0) _namedAt = cursorMoved && !boxNamed && batch.Count == 1 ? now : 0;
         for (int i = 0; i < batch.Count; i++)
         {
-            bool cutOld = i == 0 && (cursorMoved || !sameMove);
+            bool cutOld = i == 0 && !helpOfNamed;
             if (cutOld) _cutAt = now;
             Program.Say(batch[i], cutOld);
             Spoken[batch[i]] = now; SpokenShape[DigitShape(batch[i])] = now;
@@ -865,7 +867,7 @@ internal static class GameText
     private static bool HasLetter(string t) { foreach (char c in t) if (char.IsLetter(c)) return true; return false; }
     private static bool Dim(int c) { int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF; return c != int.MinValue && r < 0xA0 && g < 0xA0 && b < 0xA0 && Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16; }
 
-    private static long _lateAt, _cutAt;   // when lines that waited were last read; when screen text last cut older speech
+    private static long _namedAt, _growAt, _lateAt, _cutAt;   // when lines that waited were last read; when screen text last cut older speech
     // New Game's modes: the help line under the cursor "title_newgame_h004" belongs to the item "title_newgame_004".
     // The colours can't tell: the chosen mode is drawn black (000000) and the other grey (666666), and the highlight
     // took the grey one, so Normal Game and Cheat Mode were read the wrong way round.
@@ -914,33 +916,41 @@ internal static class GameText
     // "SPCDialogue00036", "MHLP_SAVE_SHOP_SLOT1": the game drew a key it has no text for.
     private static readonly System.Text.RegularExpressions.Regex KeyName = new(@"^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|[A-Z][A-Za-z]+\d{3,})$");
     private static bool LooksLikeKey(string s) => s.Length > 6 && KeyName.IsMatch(s);
-    // Text that types itself out can be caught halfway through a tag ("Hello <colorEFFF"), and a line drawn in pieces
-    // can start halfway through one ("EFFF>there"). Neither half looks like a whole tag, so its colour code was spoken.
-    // Only halves of the game's own color and icon tags go: any other "<" or ">" is kept as text.
-    private static readonly System.Text.RegularExpressions.Regex TagStart = new(@"<{1,2}/?(?:c|co|col|colo|color[0-9A-Fa-f]{0,8}|i|ic|ico|icon[A-Za-z0-9]{0,12})?$");
-    private static readonly System.Text.RegularExpressions.Regex TagEnd = new(@"^(?:c?o?l?o?r)?[0-9A-Fa-f]{2,8}>");
+    // The game's own markup, from its text parser (the same in the title and all volumes; names are case sensitive):
+    // <colorRRGGBB> or 8 digits (ended by the next colour, there is no closing tag), <iconNAME>, <posxN>, <ruby BASE|READING>,
+    // <KON>, <KOFF>, <colbegin>, <colend> and three colour names. Any other "<" or ">" is text and is kept.
+    private const string TagText = @"<(?:color[0-9A-Fa-f]{0,8}|icon([A-Za-z0-9_]{1,12})|posx[0-9]{1,5}|colbegin|colend|KON|KOFF|RED|BLUE|BLACK|/ruby|ruby ([^<>|]*)\|[^<>]*)>";
+    private static readonly System.Text.RegularExpressions.Regex Tag = new(TagText, System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex TagHere = new(@"\G" + TagText, System.Text.RegularExpressions.RegexOptions.Compiled);
+    // "<<iconETC5>>": a status icon after its own name ("Cure an ally's Sleep<<iconETC5>>"): dropped whole.
+    private static readonly System.Text.RegularExpressions.Regex StatusIcon = new(@"<<icon[A-Za-z0-9_]{1,12}>>?", System.Text.RegularExpressions.RegexOptions.Compiled);
+    // A tag cut off at the end. Typed() no longer makes these; kept as a safety net for other routes.
+    private static readonly System.Text.RegularExpressions.Regex CutTag = new(@"<{1,2}(?:col(?:or?[0-9A-Fa-f]{0,8})?|col(?:b(?:e(?:g(?:in?)?)?)?|e(?:nd?)?)|ico(?:n[A-Za-z0-9_]{0,12})?|pos(?:x[0-9]{0,5})?|rub(?:y(?: [^<>]*)?)?|/ruby?)$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // What a line typing itself out shows so far. The plain text draw's length counts visible letters: its parser steps
+    // over tags and line breaks without counting them. Read as a byte length, it cut "Hello <colorEFFF83>there" inside
+    // the tag, and the colour code was spoken.
+    private static string Typed(string s, int visible)
+    {
+        int i = 0;
+        while (i < s.Length && visible > 0)
+        {
+            if (s[i] == '<') { var m = TagHere.Match(s, i); if (m.Success) { i += m.Length; continue; } }
+            if (s[i] != '\n' && s[i] != '\r') visible--;
+            i++;
+        }
+        return i >= s.Length ? s : s[..i];
+    }
+
     private static string Clean(string t)
     {
-        t = TagEnd.Replace(TagStart.Replace(t, ""), "");
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < t.Length; i++)
+        if (t.Contains('<'))
         {
-            char c = t[i];
-            if (c == '<')
-            {
-                int e = t.IndexOf('>', i);
-                if (e > i)
-                {
-                    string tag = t.Substring(i + 1, e - i - 1);
-                    // "<<iconETC5>>": a status icon after its own name ("Cure an ally's Sleep<<iconETC5>>"): dropped whole.
-                    if (tag.StartsWith("<")) { i = e + 1 < t.Length && t[e + 1] == '>' ? e + 1 : e; continue; }
-                    if (tag.StartsWith("icon", StringComparison.OrdinalIgnoreCase)) sb.Append(' ').Append(IconName(tag.Substring(4))).Append(' ');
-                    i = e; continue;
-                }
-            }
-            if (c < ' ') { sb.Append(' '); continue; }
-            sb.Append(c);
+            t = StatusIcon.Replace(CutTag.Replace(t, ""), "");
+            t = Tag.Replace(t, m => m.Groups[1].Success ? " " + IconName(m.Groups[1].Value) + " " : m.Groups[2].Value);
         }
+        var sb = new System.Text.StringBuilder(t.Length);
+        foreach (char c in t) sb.Append(c < ' ' ? ' ' : c);
         return string.Join(" ", sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
     }
 
@@ -986,7 +996,8 @@ internal static class GameText
             {
                 if (t != IntPtr.Zero)
                 {
-                    string? s = n > 0 && n < 2000 ? Marshal.PtrToStringUTF8(t, n) : Marshal.PtrToStringUTF8(t);
+                    string? s = Marshal.PtrToStringUTF8(t);
+                    if (n > 0 && s != null) s = Typed(s, n);   // n counts letters on screen, not bytes
                     if (!string.IsNullOrEmpty(s) && s.Length < 2000)
                         Drawn.Enqueue((s, f == IntPtr.Zero ? int.MinValue : (*(int*)f & 0xFFFFFF)));
                     if (!string.IsNullOrEmpty(s) && s.Length < 80 && f != IntPtr.Zero && ((long)f & 3) == 0 && Placed.Count < 4000)

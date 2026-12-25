@@ -2912,13 +2912,13 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 **Why (player reports on 0.9.68):** colour codes such as "EFFF" are read aloud; speech keeps interrupting itself; no navigation sounds, and no sign of which keys to use; New Game reads the description instead of the mode's name.
 
 **Causes found in the code:**
-- `Clean` only removed whole tags. A line caught while typing itself out ends in half a tag ("Hello <colorEFFF"), and that was spoken. Choice windows (Choice.cs) didn't use `Clean` at all.
+- While a line types itself out, the plain text draw is given the number of visible letters so far, not counting tags. The mod read that many bytes instead, which cut "Hello <colorEFFF83>there" inside the tag, and `Clean` only removed whole tags. `<colorEFFF83>` is a real colour in all four volumes. Choice windows (Choice.cs) didn't use `Clean` at all.
 - A help line drawn a moment after the cursor moved cut off the item's name, because every first line cut older speech. A line typing itself out in its own colour was taken for a new highlight each time it grew.
 - New Game: the help line was put before the name, and the name came from the choice not under the cursor. That one is grey (666666) and the chosen one black (000000), so Normal Game and Cheat Mode were swapped.
 - The 3D sound is off at every start (on purpose, since 0.3.3). Without it there is no beacon, and the only hint was said once.
 
 **Changed:**
-- **GameText.cs:** half tags are dropped; other "<" and ">" stay. One button press or cursor move cuts older speech once, and what follows from it is queued. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. New Game's mode is named from its help line's key (title_newgame_h004 goes with title_newgame_004), not from colours, and both are said together.
+- **GameText.cs:** the typed length is counted as the game counts it, and `Clean` removes exactly the tags the game's parser knows, so any other "<" or ">" is kept and ruby text keeps its word. A help line that follows an item's name is queued behind it. Two cursor moves in one pump say only the newest. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. New Game's mode is named from its help line's key (title_newgame_h004 goes with title_newgame_004), not from colours, and both are said together.
 - **GameText.cs, party screen:** the member under the cursor is said at once with job and status ("Asta, Edge Punisher, in your party"). Before, only the job was said, about half a second late, and not at all when the same job had been read in the last 10 seconds. The name comes from the details box, by its drawing position, and the status still from the row's colour: stopgaps until the screen's real cursor is hooked.
 - **GameText.cs:** the row logging from Change 76 is gone (it ran on every text drawn), and a Yes/No box drawn without answers (Adjust Display) isn't read as "Yes".
 - **PadNames:** Detect and the icon names are connected, as in the released 0.9.68.
