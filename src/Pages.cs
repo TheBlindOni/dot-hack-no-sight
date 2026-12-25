@@ -93,7 +93,7 @@ internal static unsafe class Pages
     private static readonly ConcurrentQueue<(long Window, string Title, string Row, long At)> Rows = new();
     private static readonly List<(long Window, string Title, string Row, long At)> Got = new();
     [ThreadStatic] private static string? _title;
-    private static long _open; private static FocusLine? _held; private static long _heldAt;
+    private static long _open, _openClass, _openAt; private static FocusLine? _held; private static long _heldAt;
 
     // SysMsgWnd 0x58D9A0(window, text): every system message and lesson. +0x238 is 0 while it opens, 1 open, 2 closing, 3 closed.
     private static void Message(IntPtr w, IntPtr text)
@@ -103,7 +103,16 @@ internal static unsafe class Pages
     }
     private static bool Shown(long window, int state) => Focus.Read(window + state, out int s) && s is 0 or 1;
     // A message lies over the menu, which can't be used until it is closed.
-    public static bool MessageOpen => _open != 0 && Shown(_open, 0x238);
+    // Its memory is used again afterwards, so it is only asked until it closes, and "opening" for longer than a moment isn't true.
+    public static bool MessageOpen
+    {
+        get
+        {
+            if (_open == 0) return false;
+            if (Focus.Read(_open, out long cls) && cls == _openClass && Focus.Read(_open + 0x238, out int s) && (s == 1 || (s == 0 && Environment.TickCount64 - _openAt < 1500))) return true;
+            _open = 0; return false;
+        }
+    }
     // The menu's line waits for the message to be closed.
     public static void Hold(FocusLine l, long now) { _held = l; _heldAt = now; }
 
@@ -169,7 +178,7 @@ internal static unsafe class Pages
         for (int i = 0; i < Waiting.Count; i++)
         {
             var m = Waiting[i];
-            if (Shown(m.Window, 0x238)) { _open = m.Window; GameText.SayEvent(m.Title.Length > 0 ? m.Title + ". " + m.Text : m.Text, now, true); }
+            if (Shown(m.Window, 0x238)) { _open = m.Window; _openAt = now; Focus.Read(_open, out _openClass); GameText.SayEvent(m.Title.Length > 0 ? m.Title + ". " + m.Text : m.Text, now, true); }
             else if (now - m.At < 1500) continue;   // prepared, not shown yet
             Waiting.RemoveAt(i--);
         }
@@ -196,6 +205,7 @@ internal static unsafe class Pages
             if (now - _heldAt < 300000 && Focus.Read(_held.Owner + 0x18, out int open) && open == 1) { _held.When = now; Focus.Post(_held); }
             _held = null;
         }
+        _ = MessageOpen;   // looked at on every round, so that its closing is seen
         Target(now);
     }
 
@@ -209,7 +219,8 @@ internal static unsafe class Pages
         if (!Focus.Read(p + 0x178, out int kind) || kind != 5 || !Focus.Read(p + 0x17C, out short no) || !Focus.Read(p + 0x170, out int hp)) return false;
         name = Focus.Text(p + 0x70, 0x100); which = (kind, no);
         long o = Focus.ObjectOf(kind, no);
-        if (hp >= 0 && o != 0 && Focus.Read(o + 0x1F0, out int most) && most > 0 && hp <= most) percent = (int)Math.Ceiling(100.0 * hp / most);
+        // A beaten enemy keeps the panel for a moment.
+        if (hp >= 0 && o != 0 && Focus.Read(o + 0x1F0, out int most) && most > 0 && hp <= most) { if (hp == 0) return false; percent = (int)Math.Ceiling(100.0 * hp / most); }
         return name.Length > 0;
     }
     private static void Target(long now)

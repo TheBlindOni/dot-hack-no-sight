@@ -413,6 +413,7 @@ internal static class GameText
             if (KeyOfText.TryGetValue(d, out var talkKey) && talkKey.StartsWith("MainScenario", StringComparison.Ordinal)) { try { Navigator.NoteTalk(); } catch { } }
             if (k != null && (IsModeName(k) || (now - Focus.PartyAt < 1000 && PartyOwn(k)))) continue;   // read with the cursor
             string clean = Clean(d);
+            if (k != null && Focus.Volume1 && Stray(k, opened)) continue;
             // What passers-by say: after everything else, not over a conversation, and the same line once in a minute.
             if (k != null && k.StartsWith("PCSpeechBubble", StringComparison.Ordinal))
             {
@@ -638,6 +639,8 @@ internal static class GameText
             late.RemoveAll(t => (t.StartsWith("Money:") || t.StartsWith("Party's Chim:") || t.StartsWith("LV ") || t is "GP" or "Chim")
                                 && _cornerAt.TryGetValue(t, out long ca) && now - ca < 60000);
             foreach (var t in late) if (t.StartsWith("Money:") || t.StartsWith("Party's Chim:") || t.StartsWith("LV ") || t is "GP" or "Chim") _cornerAt[t] = now;
+            // In Volume 1's main menu the numbers beside "LV" are HP: the status key says everyone's health and the level.
+            if (Focus.Volume1) late.RemoveAll(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^LV \d+$"));
             bool cut = Pad.PressedAt > _lateAt && Pad.PressedAt > _cutAt && batch.Count == 0;
             if (cut && late.Count > 0) _cutAt = now;
             foreach (var t in late) { Program.Say(t, cut); cut = false; Spoken[t] = now; SpokenShape[DigitShape(t)] = now; }
@@ -737,14 +740,28 @@ internal static class GameText
         if (line.StartsWith('(') || raw.Contains("@HOME") && p.Line.StartsWith("MainScenario", StringComparison.Ordinal)) Navigator.Hint(HintWords(raw));
     }
 
+    // Drawn by windows that are prepared but hidden, or said with a cursor (Volume 1). Heard in play: "Item, Equipment, Ability"
+    // with every talk menu, "Acquired Item" while loading, "Awakening" on opening the Memoir, "LV 271" that was Asta's HP.
+    private static readonly HashSet<string> StrayKeys = new() { "MHLP_CMN_CONSUMPTION_ITEM", "MHLP_CMN_EQUIP_ITEM", "MHLP_CMN_ABILITY", "MHLP_CMN_GET_ITEM", "MHLP_CMN_LV", "MHLP_CMN_SLASH", "MIDX_TALK_FIRST",
+        "MHLP_MAIN_ITEM", "MHLP_MAIN_SKILL", "MHLP_MAIN_EQUIP", "MHLP_MAIN_CUSTOMIZE", "MHLP_MAIN_SKILLTRG", "MHLP_MAIN_STATUS", "MHLP_MAIN_QUEST", "MHLP_MAIN_KAKUSEI", "MHLP_MAIN_TACTICS", "MHLP_MAIN_RECOLLECT", "MHLP_MAIN_PARTY", "MHLP_MAIN_LOGOUT" };
+    private static bool Stray(string k, List<FocusLine> opened) => StrayKeys.Contains(k)
+        || k.StartsWith("MHLP_MAIN_TACTICS_NAME_", StringComparison.Ordinal) || k.StartsWith("MHLP_MAIN_SPABILITY_NAME_", StringComparison.Ordinal)
+        // What a party member said last, still in its window when the talk menu opens.
+        || (k.StartsWith("SPCDialogue", StringComparison.Ordinal) && opened.Any(o => o.Kind == "menu"));
+
     // A message, prompt or result from Pages.cs. An alert cuts off what the player has already answered, the others wait their turn.
     private static string _pageText = "";
     public static void SayEvent(string raw, long now, bool alert)
     {
-        string text = Clean(System.Text.RegularExpressions.Regex.Replace(raw.Replace("\\n", " "), @"\s+", " ")).Trim();
+        // Rows of a table ("Guard: Cancel button") are kept apart; a sentence that only runs on to the next line isn't.
+        var rows = raw.Replace("\\n", "\n").Split('\n').Select(r => Clean(r).Trim()).Where(r => r.Length > 0).ToList();
+        string text = "";
+        foreach (var r in rows) text += text.Length == 0 ? r : (r.Contains(':') && char.IsUpper(r[0]) && char.IsLetterOrDigit(text[^1]) ? ", " : " ") + r;
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ");
         if (!HasLetter(text)) return;
-        // The conversation window passes some of its pages on as messages.
-        if (now - _pageAt < 1500 && _pageText.Length > 0 && (text == _pageText || _pageText.EndsWith(text, StringComparison.Ordinal))) return;
+        // The conversation window passes some of its pages on as messages, with "title: text" where the message has "title. text".
+        static string Bare(string t) => new(t.Where(char.IsLetterOrDigit).ToArray());
+        if (now - _pageAt < 1500 && _pageText.Length > 0 && Bare(_pageText).EndsWith(Bare(text), StringComparison.Ordinal)) return;
         bool cut = alert && Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
         Logger.Info("Event", $"{(cut ? "" : "queued ")}{text}");
         Program.Say(text, cut);

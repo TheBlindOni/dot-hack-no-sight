@@ -48,6 +48,7 @@ internal static unsafe class Focus
 
     // The mod's thread rests here between pumps, and wakes as soon as a cursor moves.
     public static void Rest(int ms) => Posted.WaitOne(ms);
+    public static void Wake() => Posted.Set();
 
     // A help line is set a frame or two after the cursor moves; 60 ms lets both go into one line of speech.
     public static void Settle()
@@ -444,6 +445,7 @@ internal static unsafe class Focus
     // ccPartyWnd (0x5BD7C0): +0x18 is 1 when ready, +0x68 the details, +0x70 the list, whose rows' states are shorts at +0x148.
     public static long PartyAt;
     private static bool _vol1;
+    internal static bool Volume1 => _vol1;
     private static void Party(IntPtr w)
     {
         long list = *(long*)(w + 0x70), info = *(long*)(w + 0x68);

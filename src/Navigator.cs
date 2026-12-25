@@ -27,7 +27,6 @@ internal static class Navigator
     private static bool _picked;              // chosen by the player: only the player, arriving or a warp changes it
     private static float[] _beaconClip = Array.Empty<float>(), _arriveClip = Array.Empty<float>(), _goneClip = Array.Empty<float>();
     private static bool _loaded;
-    private static readonly Dictionary<int, bool> Down = new();
     private static float _maxSpeed; // units per second seen while running, gives the size of a metre
     private static float _lastA, _lastB; private static long _lastT; private static bool _haveLast;
 
@@ -53,16 +52,34 @@ internal static class Navigator
     // arrive sound came 8 m short of the Magic Item Shop's door.
     private static float Metre => 100f;
 
+    // The function keys. The mod's round comes only four times a second, so a quick tap would be over by then (and Proton doesn't
+    // report "pressed since the last look"): a thread of its own looks every 15 ms, only while the game is in front.
+    private static readonly int[] Hit = new int[0x80]; private static volatile bool _front; private static System.Threading.Thread? _keys; private static bool _shift;
+    private static void WatchKeys()
+    {
+        var down = new bool[0x80];
+        while (true)
+        {
+            System.Threading.Thread.Sleep(15);
+            for (int vk = 0x72; vk <= 0x7B; vk++)
+            {
+                bool now = (GetAsyncKeyState(vk) & 0x8000) != 0;
+                if (now && !down[vk] && _front) { System.Threading.Interlocked.Exchange(ref Hit[vk], (GetAsyncKeyState(0x10) & 0x8000) != 0 ? 2 : 1); Focus.Wake(); }
+                down[vk] = now;
+            }
+        }
+    }
     private static bool Pressed(int vk)
     {
-        // Bit 0: pressed since the last look. The keys are looked at four times a second, so a quick tap is over by then.
-        int state = GetAsyncKeyState(vk); bool now = (state & 0x8000) != 0;
-        Down.TryGetValue(vk, out bool was); Down[vk] = now;
-        return (now || (state & 1) != 0) && !was;
+        int hit = System.Threading.Interlocked.Exchange(ref Hit[vk], 0);
+        if (hit != 0) _shift = hit == 2;
+        return hit != 0;
     }
 
     public static void Pump(bool gameInFront)
     {
+        _front = gameInFront;
+        if (_keys == null) { _keys = new System.Threading.Thread(WatchKeys) { IsBackground = true, Name = "NoSight keys" }; _keys.Start(); }
         var things = World.Current(out var player);
         _things = things;
         if (player != null && things.Count > 0) { _talkSnap = things; _talkPlayer = player; }
@@ -236,12 +253,11 @@ internal static class Navigator
 
         if (gameInFront)
         {
-            bool shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
-            if (Pressed(0x75)) { if (shift) ChangeFilter(+1, player, things); else Step(+1, player, targets); }  // F6
-            if (Pressed(0x74)) { if (shift) ChangeFilter(-1, player, things); else Step(-1, player, targets); }  // F5
+            if (Pressed(0x75)) { if (_shift) ChangeFilter(+1, player, things); else Step(+1, player, targets); }  // F6
+            if (Pressed(0x74)) { if (_shift) ChangeFilter(-1, player, things); else Step(-1, player, targets); }  // F5
             if (Pressed(0x76)) Announce(player, things.FirstOrDefault(t => t.Id == _targetId), true);           // F7
             if (Pressed(0x72)) Program.Say(Screens.Status(), true);                                              // F3: status
-            if (Pressed(0x73)) { if (shift) Describe.Toggle(); else Describe.Again(player); }                    // F4: where am I
+            if (Pressed(0x73)) { if (_shift) Describe.Toggle(); else Describe.Again(player); }                    // F4: where am I
             if (Pressed(0x7B) && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x10) & 0x8000) != 0) // Ctrl+Shift+F12 debug autopilot: follows NoSightDump\goto.txt if present, else the beacon
             {
                 _quiet = false; Pad.AutoOn = !Pad.AutoOn; _goto.Clear(); _gotoAt = 0;
