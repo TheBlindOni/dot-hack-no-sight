@@ -40,7 +40,13 @@ internal static unsafe class Shots
     {
         if (Program.Hooks == null) return;
         Hook(file, module, "shared step", StepPattern);
-        foreach (var (n, pat) in Updates) Hook(file, module, n, pat);
+        foreach (var (n, pat) in Updates)
+        {
+            // In Volume 4 this pattern's only match is ccDamageParts (0x2BD8C0), not the shot (0x2B4CD0), and that
+            // function takes a float this hook doesn't pass on. No sound is better than a damaged call.
+            if (n == "tarvos diff" && file.Contains("vol4", StringComparison.OrdinalIgnoreCase)) { Logger.Info("Shots", $"avatar shot {n} in {file}: skipped, the pattern finds another function there"); continue; }
+            Hook(file, module, n, pat);
+        }
     }
 
     private static void Hook(string file, IntPtr module, string name, short[] pat)
