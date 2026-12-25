@@ -282,11 +282,15 @@ internal static class GameText
         Choice.Poll();
         Menu.Poll();
         // Choice window: the line under the cursor, the moment it moves (spoken first, cutting older speech).
+        bool choiceCut = false;
         while (Choice.Say.TryDequeue(out var ch))
         {
+            choiceCut |= ch.Cut;
             if (ch.Cut) { batch.Remove(ch.Text); batch.Insert(0, ch.Text); } else if (!batch.Contains(ch.Text)) batch.Add(ch.Text);
         }
         string? boxSaid = box;
+        // True when this pump's first line is a cursor's: that always cuts off older speech (see the end of Pump).
+        bool cursorMoved = choiceCut;
         // Text drawn this pump, with its colour. A menu's highlighted item is drawn in its own colour:
         // when an item's colour changes, or an item appears, in a colour no other text on screen has,
         // that item is the highlight and is spoken first. Other newly shown text is spoken after it,
@@ -402,6 +406,10 @@ internal static class GameText
                 if (KeyOfText.TryGetValue(kv.Key, out var mk0) && mk0.StartsWith("MIDX_MAIN_", StringComparison.Ordinal)) continue;   // said with its help line
                 // A number alone in its own colour (Equipment's level column: "18", "3") is no cursor (0.9.38).
                 if (!HasLetter(Clean(kv.Key)) && !kv.Key.StartsWith("<icon")) continue;
+                // A line typing itself out in its own colour is a new text each time it grows, and each one cut off the
+                // last. It isn't a cursor: it waits below, like other typed text, until it has stopped growing.
+                if (fresh && _lastHl != null && !now2.ContainsKey(_lastHl) && Clean(_lastHl) is { Length: > 0 } was0
+                    && Clean(kv.Key) is var grown && grown.Length > was0.Length && grown.StartsWith(was0, StringComparison.Ordinal)) continue;
                 if ((changed || fresh) && Clean(kv.Key).Length > 0) { highlight = kv.Key; break; }
             }
         // Skill Trigger: the four face-button icons, the chosen panel's white and the rest grey (909090).
@@ -458,8 +466,15 @@ internal static class GameText
                 string btn = highlight switch { "<iconTRIANGLE>" => "Triangle", "<iconCIRCLE>" => "Circle", "<iconCROSS>" => "Cross", "<iconSQUARE>" => "Square", _ => "" };
                 hc = btn.Length > 0 ? $"{btn} panel{(_triggerSkill.Length > 0 ? ", " + _triggerSkill : ", empty")}" : hc;
             }
+            // New Game's Normal Game / Cheat Mode: the one not chosen is dimmed (66 66 66), so a dimmed one means the other.
+            if (Dim(now2[highlight]) && ModeNames.Contains(hc, StringComparer.OrdinalIgnoreCase))
+                foreach (var t in now2.Keys)
+                    if (!Dim(now2[t]) && Clean(t) is var mode && !mode.Equals(hc, StringComparison.OrdinalIgnoreCase) && ModeNames.Contains(mode, StringComparer.OrdinalIgnoreCase)) { hc = mode; break; }
             // (party jobs get their member's name just before speaking, Screens.JobWithMember)
-            if (!batch.Contains(hc)) batch.Add(hc);
+            // The item's name goes before its help line in the message box; a question goes before its Yes or No.
+            int boxAt = box == null || hkey is "MIDX_CMN_YES" or "MIDX_CMN_NO" ? -1 : batch.IndexOf(box);
+            if (!batch.Contains(hc)) { if (boxAt >= 0) batch.Insert(boxAt, hc); else batch.Add(hc); }
+            cursorMoved = true;
         }
         foreach (var d in appeared)
         {
@@ -602,14 +617,15 @@ internal static class GameText
             // 0.0.7 took byte 1 as Yes; TheBlindOni found the options confirmation reversed, so byte 1 is No.
             Logger.Info("YesNo", $"highlight byte {sel}, so {(sel != 0 ? n : y)}");
             string said = sel != 0 ? n : y;
-            if (first) batch.Add(said); else batch.Insert(0, said);
+            if (first) batch.Add(said); else { batch.Insert(0, said); cursorMoved = true; }
         }
         if (count > 0 && now - _lastCountLog > 5000) { _lastCountLog = now; Logger.Info("Draw", $"{count} text draws in the last pump"); }
-        if (bracket != null && !batch.Contains(bracket)) batch.Insert(0, bracket);
-        if (MemberSay != null) { batch.Insert(0, MemberSay); MemberSay = null; }
+        if (bracket != null && !batch.Contains(bracket)) { batch.Insert(0, bracket); cursorMoved = true; }
+        if (MemberSay != null) { batch.Insert(0, MemberSay); MemberSay = null; cursorMoved = true; }
         if (_panelPending != null)
         {
             string ps = $"{_panelPending} panel";   // its skill is read by the help line that follows
+            cursorMoved = true;
             batch.Insert(0, ps); _panelSaid = _panelPending; _panelPending = null; Logger.Info("Trigger", ps);
         }
         if (mail != null) { batch.Remove(mail); batch.Insert(0, mail); }
@@ -636,9 +652,14 @@ internal static class GameText
             }
         }
         foreach (var t in screenSay) { Logger.Info("Screens", t); if (!batch.Contains(t)) batch.Add(t); }
+        // One button press cuts older speech once. What follows from the same press (the help line of the item just
+        // named, drawn a moment later) is queued behind it: it used to cut the item's name off.
+        bool sameMove = now - _cutAt < 700 && Pad.PressedAt <= _cutAt;
         for (int i = 0; i < batch.Count; i++)
         {
-            Program.Say(batch[i], i == 0);
+            bool cutOld = i == 0 && (cursorMoved || !sameMove);
+            if (cutOld) _cutAt = now;
+            Program.Say(batch[i], cutOld);
             Spoken[batch[i]] = now; SpokenShape[DigitShape(batch[i])] = now;
         }
         late.RemoveAll(t => batch.Contains(t));
@@ -684,7 +705,8 @@ internal static class GameText
             late.RemoveAll(t => (t.StartsWith("Money:") || t.StartsWith("Party's Chim:") || t.StartsWith("LV ") || t is "GP" or "Chim")
                                 && _cornerAt.TryGetValue(t, out long ca) && now - ca < 60000);
             foreach (var t in late) if (t.StartsWith("Money:") || t.StartsWith("Party's Chim:") || t.StartsWith("LV ") || t is "GP" or "Chim") _cornerAt[t] = now;
-            bool cut = Pad.PressedAt > _lateAt && batch.Count == 0;
+            bool cut = Pad.PressedAt > _lateAt && Pad.PressedAt > _cutAt && batch.Count == 0;
+            if (cut && late.Count > 0) _cutAt = now;
             foreach (var t in late) { Program.Say(t, cut); cut = false; Spoken[t] = now; SpokenShape[DigitShape(t)] = now; }
             if (late.Count > 0) _lateAt = now;
             if (late.Count > 0) lock (ReviewLines)
@@ -847,7 +869,8 @@ internal static class GameText
     private static bool HasLetter(string t) { foreach (char c in t) if (char.IsLetter(c)) return true; return false; }
     private static bool Dim(int c) { int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF; return c != int.MinValue && r < 0xA0 && g < 0xA0 && b < 0xA0 && Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16; }
 
-    private static long _lateAt;
+    private static long _lateAt, _cutAt;   // when lines that waited were last read; when screen text last cut older speech
+    private static readonly string[] ModeNames = { "Normal Game", "Cheat Mode" };
     // Community Forum posts are drawn as loose lines. The post they belong to (its key "bbs-..._3body") gives its
     // title ("_2title") and writer ("_1nickname"), said before the post's first line. Returns true if any
     // line was a forum post: posts are read whole, not paged.
@@ -890,8 +913,14 @@ internal static class GameText
     // "SPCDialogue00036", "MHLP_SAVE_SHOP_SLOT1": the game drew a key it has no text for.
     private static readonly System.Text.RegularExpressions.Regex KeyName = new(@"^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|[A-Z][A-Za-z]+\d{3,})$");
     private static bool LooksLikeKey(string s) => s.Length > 6 && KeyName.IsMatch(s);
+    // Text that types itself out can be caught halfway through a tag ("Hello <colorEFFF"), and a line drawn in pieces
+    // can start halfway through one ("EFFF>there"). Neither half looks like a whole tag, so its colour code was spoken.
+    // Only halves of the game's own color and icon tags go: any other "<" or ">" is kept as text.
+    private static readonly System.Text.RegularExpressions.Regex TagStart = new(@"<{1,2}/?(?:c|co|col|colo|color[0-9A-Fa-f]{0,8}|i|ic|ico|icon[A-Za-z0-9]{0,12})?$");
+    private static readonly System.Text.RegularExpressions.Regex TagEnd = new(@"^(?:c?o?l?o?r)?[0-9A-Fa-f]{2,8}>");
     private static string Clean(string t)
     {
+        t = TagEnd.Replace(TagStart.Replace(t, ""), "");
         var sb = new System.Text.StringBuilder();
         for (int i = 0; i < t.Length; i++)
         {

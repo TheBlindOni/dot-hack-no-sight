@@ -208,7 +208,7 @@ internal static class Navigator
                 case Pad.Cmd.NextKind: ChangeFilter(+1, player, things); break;
                 case Pad.Cmd.PreviousKind: ChangeFilter(-1, player, things); break;
                 case Pad.Cmd.Repeat: Announce(player, targets.FirstOrDefault(t => t.Id == _targetId), true); break;
-                case Pad.Cmd.Beacon: _beacon = !_beacon; Program.Say(_beacon ? "beacon on" : "beacon off", true); break;
+                case Pad.Cmd.Beacon: _beacon = !_beacon; Program.Say(!_beacon ? "beacon off" : AudioProbe.Routed ? "beacon on" : PadNames.B("beacon on, but it needs the 3D audio: hold R2 and press Start"), true); break;
                 case Pad.Cmd.Audio3D: Program.ToggleAudio(); break;
                 case Pad.Cmd.LineNext: GameText.Review(+1); break;
                 case Pad.Cmd.LinePrevious: GameText.Review(-1); break;

@@ -81,7 +81,7 @@ internal static unsafe class Choice
         if (c < 0x10000 || c > 0x7FFFFFFEFFFF) return;
         string text = Marshal.PtrToStringUTF8(choices) ?? "";
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        for (int i = 0; i < lines.Length; i++) lines[i] = lines[i].Trim();
+        for (int i = 0; i < lines.Length; i++) lines[i] = GameText.CleanText(lines[i]);
         if (lines.Length == 0) return;
         lock (Lines) { Lines[(long)w] = lines; Polled.Remove((long)w); Silent.Remove((long)w); _lastSaid[(long)w] = *(int*)(w + 0x2A8); lock (RecentLines) { RecentLines.Clear(); foreach (var l in lines) RecentLines.Add(l); } RecentAt = Environment.TickCount64; }
         int cur = *(int*)(w + 0x2A8);

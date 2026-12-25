@@ -3,7 +3,7 @@
   "ModName": "dot hack No Sight",
   "ModAuthor": "TheBlindOni, built on Amethyst's FF7 accessibility shared library",
   "ModVersion": "0.9.68",
-  "ModDescription": "dot hack No Sight (.hack//N.S.): screen reader and Steam Audio 3D sound accessibility for .hack//G.U. Last Recode.",
+  "ModDescription": "dot hack No Sight (.hack//N.S.): screen reader and Steam Audio 3D sound accessibility for .hack//G.U. Last Recode. Controller only: hold R2 (RT) and press another button. R2 + Start (Menu): 3D sound on, needed for the beacon, every time you start the game. R2 + Circle or Square (B or X): next or previous target. R2 + Triangle (Y): say the target again. R2 + Cross (A): beacon on or off. R2 + R1 or L1 (RB or LB): kind of target. R2 + Down or Up: read the screen line by line. All controls are in README.txt in this mod's folder, Reloaded-II\\Mods\\HackGU.Accessibility.",
   "ModDll": "HackGU.Accessibility.dll",
   "ModIcon": "",
   "ModR2RManagedDll32": "",

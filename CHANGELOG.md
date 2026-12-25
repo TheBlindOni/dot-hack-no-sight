@@ -2906,3 +2906,22 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 
 **Why:** TheBlindOni: "can we make the mods recognize the controller type that is plugged in? So that an Xbox controller won't be given PS5 commands and vice versa."
 **Change:** new PadNames.cs. At start the mod reads the Windows raw input device list: a gamepad with Sony's vendor ID (054C) means PlayStation names, anything else means Xbox names. The mod's own lines and the game's button icons it reads out (the Cross/Circle/Square/Triangle panels, Confirm/Cancel button names) become A, B, X, Y, LB, RB, LT, RT, View and Menu on an Xbox controller. The log says which it picked ("controller: ... names"). README notes it.
+
+## Proposed change: colour codes, speech cutting itself off, New Game's mode names, 3D sound hint (2026-12-25, contributed)
+
+**Why (player reports on 0.9.68):** colour codes such as "EFFF" are read aloud; speech keeps interrupting itself; no navigation sounds, and no sign of which keys to use; New Game reads the description instead of the mode's name.
+
+**Causes found in the code:**
+- `Clean` only removed whole tags. A line caught while typing itself out ends in half a tag ("Hello <colorEFFF"), and that was spoken. Choice windows (Choice.cs) didn't use `Clean` at all.
+- A help line drawn a moment after the cursor moved cut off the item's name, because every first line cut older speech. A line typing itself out in its own colour was taken for a new highlight each time it grew.
+- New Game: the help line was put before the name, and the name came from the dimmed choice (66 66 66), so Normal Game and Cheat Mode were swapped.
+- The 3D sound is off at every start (on purpose, since 0.3.3). Without it there is no beacon, and the only hint was said once.
+
+**Changed:**
+- **GameText.cs:** half tags are dropped; other "<" and ">" stay. One button press or cursor move cuts older speech once, and what follows from it is queued. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. A dimmed Normal Game or Cheat Mode means the other.
+- **Choice.cs:** choices go through the same cleaning.
+- **Program.cs, Navigator.cs:** the start line says how to switch the 3D sound on, and so does "beacon on" while it is off.
+- **ModConfig.json:** the description lists the controls and where README.txt is.
+- **HackGU.Accessibility.csproj:** version 0.9.68 (it called itself 1.0.0), and the library versions the released DLL uses.
+
+**Tested:** it builds with 0 errors. The main cases above were replayed outside the game against the old and new code: the old code showed each speech fault, the new code didn't. **Not tested in the game.**
