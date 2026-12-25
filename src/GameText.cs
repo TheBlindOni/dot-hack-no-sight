@@ -531,7 +531,7 @@ internal static class GameText
             foreach (var r in Spoken) if (now - r.Value < 10000 && (r.Key.StartsWith(key, StringComparison.Ordinal) || (key.Length >= 15 && r.Key.Contains(key, StringComparison.Ordinal)))) { old = true; break; }
             string shape = DigitShape(key);
             if (!old && shape != key && SpokenShape.TryGetValue(shape, out long st) && now - st < 5000) old = true;
-            if (old || Dialogue.WasTold(key, now) || Choice.IsQuestion(key)) continue;
+            if (old || Dialogue.WasTold(key, now) || Choice.IsQuestion(key) || (now - Focus.WheelAt < 2000 && Focus.WheelLabels.Contains(key))) continue;
             late.Add(key);
         }
         if (count > 0 && now - _lastCountLog > 5000) { _lastCountLog = now; Logger.Info("Draw", $"{count} text draws in the last pump"); }

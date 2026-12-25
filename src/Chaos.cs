@@ -30,7 +30,10 @@ internal static unsafe class Chaos
     [Function(CallingConventions.Microsoft)] public delegate void PanelFn(IntPtr panel, int w1, int w2, int w3);
     // Volume 4 passes one more value, which has to be handed on.
     [Function(CallingConventions.Microsoft)] public delegate void PanelFn4(IntPtr panel, int w1, int w2, int w3, int extra);
-    // Choosing the three Area Words, and the lists beside them. 0x287570, 0x28A950 and 0x28C650 run after each move, before they fill the panel. The
+    // The Area Word screen (CGAreaWord). 0x286320 runs when it opens and after each press that moves: up, down, to the next word
+    // and back. Its wheels are at +0x1B0.
+    private const string AreaWordPattern = "40 53 48 83 EC 20 48 8B 91 B0 01 00 00 48 8B D9 48 8D 42 10 48 85 C0 75 04 33 C9 EB ?? 48 63 42 0C 48 69 C0 30 01 00 00";
+    // The same wheels beside Random, Bookmark and Warp Record. 0x287570, 0x28A950 and 0x28C650 run after each move, before they fill the panel. The
     // object with the three wheels is at the offset in their third instruction: +0xC which word is being chosen, and for each
     // word (0x130 bytes apart) +0xC8 how many there are and +0xF0 the cursor, both shorts. Volume 4 is built differently.
     private const string WordPattern = "40 53 48 83 EC 20 48 8B 91 {0} 00 00 48 8B D9 4C 63 42 0C 48 8D 42 10 48 85 C0";
@@ -49,9 +52,9 @@ internal static unsafe class Chaos
         long p = GameText.FindIn(module, Layout.Now.Volume switch { 2 => PanelPattern2, 3 => PanelPattern3, 4 => PanelPattern4, _ => PanelPattern });
         Logger.Info("Chaos", $"Area panel in {file}: {(p == 0 ? "not found" : $"0x{p - module.ToInt64():X}")}");
         if (p == 0) return;
-        foreach (int off in new[] { 0x1B8, 0x558, 0x898, 0x8C8, 0x8D0 })
+        foreach (int off in new[] { 0x1B0, 0x1B8, 0x558, 0x898, 0x8C8, 0x8D0 })
         {
-            long at = GameText.FindIn(module, Focus.P(string.Format(WordPattern, $"{off & 0xFF:X2} {off >> 8:X2}")));
+            long at = GameText.FindIn(module, Focus.P(off == 0x1B0 ? AreaWordPattern : string.Format(WordPattern, $"{off & 0xFF:X2} {off >> 8:X2}")));
             if (at == 0) continue;
             Logger.Info("Chaos", $"area words in {file}: 0x{at - module.ToInt64():X}");
             int o = off; IHook<WordFn>? hw = null;
@@ -94,7 +97,8 @@ internal static unsafe class Chaos
         if (!Focus.Read(c + 0xC8 + 0x130 * which, out short of) || !Focus.Read(c + 0xF0 + 0x130 * which, out short cur) || of < 0 || cur < 0 || (of > 0 && cur >= of)) return;
         long now = Environment.TickCount64;
         bool known = Words.TryGetValue((long)w, out var was) && now - was.At < 60000;
-        if (known && was.Which == which && was.Cur == cur && was.Of == of) { Words[(long)w] = was with { At = now }; return; }
+        // On the Area Word screen each run is a press, also when the only word comes round again: say it again.
+        if (off != 0x1B0 && known && was.Which == which && was.Cur == cur && was.Of == of) { Words[(long)w] = was with { At = now }; return; }
         Words[(long)w] = (which, cur, of, now);
         string word = of == 0 ? "empty" : Word(_panel, 0x58 + 8 * which);
         if (word.Length == 0) { Logger.Info("Chaos", $"no word at {which + 1}, {cur + 1} of {of}"); return; }
