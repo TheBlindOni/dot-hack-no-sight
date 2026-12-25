@@ -28,6 +28,8 @@ internal static unsafe class Chaos
     private static readonly short[] PanelPattern3 = { 0x48,0x89,0x5C,0x24,0x10,0x48,0x89,0x6C,0x24,0x18,0x48,0x89,0x74,0x24,0x20,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x83,0xEC,0x50,0x48,0x8B,0x05,-1,-1,-1,-1,0x45,0x8B,0xE1 };
     private static readonly short[] PanelPattern4 = { 0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x6C,0x24,0x10,0x48,0x89,0x74,0x24,0x18,0x48,0x89,0x7C,0x24,0x20,0x41,0x54,0x41,0x56,0x41,0x57,0x48,0x83,0xEC,0x40,0x48,0x8B,0x05,-1,-1,-1,-1,0x45,0x8B,0xE1,0xF3,0x0F,0x10,0x15 };
     [Function(CallingConventions.Microsoft)] public delegate void PanelFn(IntPtr panel, int w1, int w2, int w3);
+    // Volume 4 passes one more value, which has to be handed on.
+    [Function(CallingConventions.Microsoft)] public delegate void PanelFn4(IntPtr panel, int w1, int w2, int w3, int extra);
     private static readonly List<object> Keep = new();
     public static readonly ConcurrentQueue<(string Name, int Kind, int Sub, int Lv1, int Lv2, int Special)> Moved = new();
     private static string _last = "";
@@ -39,6 +41,13 @@ internal static unsafe class Chaos
         long p = GameText.FindIn(module, Layout.Now.Volume switch { 2 => PanelPattern2, 3 => PanelPattern3, 4 => PanelPattern4, _ => PanelPattern });
         Logger.Info("Chaos", $"Area panel in {file}: {(p == 0 ? "not found" : $"0x{p - module.ToInt64():X}")}");
         if (p == 0) return;
+        if (Layout.Now.Volume == 4)
+        {
+            IHook<PanelFn4>? h4 = null;
+            PanelFn4 f4 = (panel, a, b, c, x) => { h4!.OriginalFunction(panel, a, b, c, x); try { OnPanel(panel, a, b, c); } catch { } };
+            h4 = Program.Hooks.CreateHook(f4, p).Activate(); Keep.Add(f4); Keep.Add(h4);
+            return;
+        }
         IHook<PanelFn>? h = null;
         PanelFn f = (panel, a, b, c) =>
         {

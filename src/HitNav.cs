@@ -669,7 +669,14 @@ internal static unsafe class HitNav
         return true;
     }
 
-    public static void Clear() { lock (Gate) Areas.Clear(); _dunLoaded = -1; }
+    // A new area (the player warped or changed floors): the last one's walls must not steer a route here. Pieces that
+    // came in during the last seconds are the new area's own and stay; the rest is read again.
+    public static void NewArea()
+    {
+        long now = Environment.TickCount64;
+        lock (Gate) Areas.RemoveAll(a => a.Field || now - a.LastAdd > 20000);
+        _dunLoaded = -1; _fieldLoaded = 0; _listKey = ""; _lastHeadVal = 0;
+    }
 
     // Debug (F11): writes every area's triangles to NoSightDump\area{n}.bin (count, then 9 floats a triangle).
     public static void Dump(string dir)

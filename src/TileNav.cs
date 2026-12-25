@@ -224,10 +224,10 @@ internal static unsafe class TileNav
         if (Read(fld + Layout.Now.Bridges, &br, 8) && br >= 0x10000) fixed (byte* p = FieldBridge) if (!Read(br, p, N * N * 3)) Array.Clear(FieldBridge);
         fixed (byte* p = FieldZone) Read(fld + Layout.Now.Zone, p, N * N);
         if (fld != _closedMap) { Closed.Clear(); Hard.Clear(); Times.Clear(); _closedMap = fld; }
+        try { HitNav.FieldLoaded(fld); } catch { }   // does nothing when this field is already read
         if (fld != _fieldDumped)
         {
             _fieldDumped = fld;
-            try { HitNav.FieldLoaded(fld); } catch { }
             int count = 0, bridges = 0; var sb = new System.Text.StringBuilder();
             for (int y = N - 1; y >= 0; y--)
             {

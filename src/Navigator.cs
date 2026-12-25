@@ -22,6 +22,9 @@ internal static class Navigator
     private static bool _beacon = true;
     private static long _nextPing;
     private static bool _arrived;
+    private static string _targetArea = "";   // the area the target belongs to
+    private static int _visited;              // the last target reached
+    private static bool _picked;              // chosen by the player: only the player, arriving or a warp changes it
     private static float[] _beaconClip = Array.Empty<float>(), _arriveClip = Array.Empty<float>(), _goneClip = Array.Empty<float>();
     private static bool _loaded;
     private static readonly Dictionary<int, bool> Down = new();
@@ -140,6 +143,18 @@ internal static class Navigator
         TileNav.Platforms = things.Where(t => t.Class.Contains("Platform")).Select(t => (t.X, t.Y)).ToList();
         {
             string qk = ""; try { qk = Trails.BaseKey(); } catch { }
+            // Another area: the last one's target is not here. Without this, the Chaos Gate picked in town stayed the
+            // target after the warp and the beacon led to the town's coordinates in the field.
+            if (qk.Length > 0 && qk != _targetArea)
+            {
+                if (_targetArea.Length > 0)
+                {
+                    if (_targetId != 0) Logger.Info("Nav", $"left {_targetArea} for {qk}: target {_lastTarget?.Name} cleared");
+                    _targetId = 0; _lastTarget = null; _ghost = null; _arrived = false; _picked = false; _routeFor = 0;
+                    HitNav.NewArea();
+                }
+                _targetArea = qk;
+            }
             if (qk != _unreachArea) { _unreachArea = qk; _unreachable.Clear(); _unreachTries.Clear(); _questMem.Clear(); _questLive.Clear(); }
             foreach (var k in _unreachable.Where(kv => now - kv.Value > 60000).Select(kv => kv.Key).ToList()) _unreachable.Remove(k);
             // The quest's own target (0.9.61): in a field or dungeon, something whose name is in the job taken at the
@@ -207,7 +222,7 @@ internal static class Navigator
                 case Pad.Cmd.Previous: Step(-1, player, targets); break;
                 case Pad.Cmd.NextKind: ChangeFilter(+1, player, things); break;
                 case Pad.Cmd.PreviousKind: ChangeFilter(-1, player, things); break;
-                case Pad.Cmd.Repeat: Announce(player, targets.FirstOrDefault(t => t.Id == _targetId), true); break;
+                case Pad.Cmd.Repeat: Announce(player, things.FirstOrDefault(t => t.Id == _targetId), true); break;
                 case Pad.Cmd.Beacon: _beacon = !_beacon; Program.Say(!_beacon ? "beacon off" : AudioProbe.Routed ? "beacon on" : PadNames.B("beacon on, but it needs the 3D audio: hold R2 and press Start"), true); break;
                 case Pad.Cmd.Audio3D: Program.ToggleAudio(); break;
                 case Pad.Cmd.LineNext: GameText.Review(+1); break;
@@ -223,7 +238,7 @@ internal static class Navigator
             bool shift = (GetAsyncKeyState(0x10) & 0x8000) != 0;
             if (Pressed(0x75)) { if (shift) ChangeFilter(+1, player, things); else Step(+1, player, targets); }  // F6
             if (Pressed(0x74)) { if (shift) ChangeFilter(-1, player, things); else Step(-1, player, targets); }  // F5
-            if (Pressed(0x76)) Announce(player, targets.FirstOrDefault(t => t.Id == _targetId), true);           // F7
+            if (Pressed(0x76)) Announce(player, things.FirstOrDefault(t => t.Id == _targetId), true);           // F7
             if (Pressed(0x72)) Program.Say(Screens.Status(), true);                                              // F3: status
             if (Pressed(0x73)) { if (shift) Describe.Toggle(); else Describe.Again(player); }                    // F4: where am I
             if (Pressed(0x7B) && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x10) & 0x8000) != 0) // Ctrl+Shift+F12 debug autopilot: follows NoSightDump\goto.txt if present, else the beacon
@@ -340,10 +355,12 @@ internal static class Navigator
         bool open = target.Kind == Kind.Door && m < 6f && now - GameText.DrawnAt < 700 && GameText.DrawnNow.Any(x => x.EndsWith(": Open") || x.EndsWith(": Enter"));
         if (m < arrive || talk || open)
         {
-            Pad.AutoOn = false;
+            Pad.AutoOn = false; _visited = target.Id;
             if (!_arrived) { _arrived = true; Play(_arriveClip, target, 0.9f); Logger.Info("Nav", $"arrived at {target.Name} #{target.Id}"); }
             return;
         }
+        // Reached what was picked and walked on: the pick is done with, so an objective may take over again.
+        if (_picked && _visited == target.Id && m > 8f) { Logger.Info("Nav", $"walked on from {target.Name}: the pick is done with"); _targetId = 0; _picked = false; _visited = 0; return; }
         if (m > arrive + 1.5f) _arrived = false;
 
         // Route along the town's walking network (Pathing.cs): the beacon sits on the next route point
@@ -644,9 +661,10 @@ internal static class Navigator
                 .OrderBy(t => Dist(player, t)).FirstOrDefault();
             if (best != null) break;
         }
+        if (_picked && _targetId != 0) { lock (_hintsUsed) _hint = new(); return; }   // never swaps a target you picked
         if (best == null) return;   // keep trying for a while: the shops may not be loaded yet
         lock (_hintsUsed) _hint = new();
-        _filter = 0; _targetId = best.Id; _arrived = false; _beacon = true; _routeFor = 0; _nextPing = 0;
+        _picked = false; _filter = 0; _targetId = best.Id; _arrived = false; _beacon = true; _routeFor = 0; _nextPing = 0;
         Logger.Info("Nav", $"hint: target {best.Name} #{best.Id}");
         Announce(player, best, false);
     }
@@ -663,7 +681,8 @@ internal static class Navigator
         if (goal.Id == _targetId) return;
         bool none = _targetId == 0;
         bool olderGoal = (_targetId >= 900000 || (_targetId >= 700000 && _targetId < 800000 && (goal.Id >= 900000 || _questIds.Contains(goal.Id)))) && !_autoDone.Contains(goal.Id);
-        if (!none && !olderGoal) return;
+        if (!none && (!olderGoal || _picked)) return;
+        _picked = false;
         _autoDone.Add(goal.Id);
         _targetId = goal.Id; _arrived = false; _beacon = true; _routeFor = 0;
         Logger.Info("Nav", $"objective, beacon on: {goal.X:0} {goal.Y:0} {goal.Z:0}");
@@ -855,16 +874,15 @@ internal static class Navigator
     {
         _filter = (_filter + dir + Filters.Length) % Filters.Length;
         int n = things.Count(t => t.Kind != Kind.Party && t.Kind != Kind.Player && Matches(t));
-        Program.Say($"{Filters[_filter]}, {n}", true);
-        _targetId = 0;
+        Program.Say($"{Filters[_filter]}, {n}", true);   // looking through the kinds keeps the target
     }
 
     private static void Step(int dir, Thing player, List<Thing> targets)
     {
-        if (targets.Count == 0) { Program.Say($"no {Filters[_filter]} here", true); _targetId = 0; return; }
+        if (targets.Count == 0) { Program.Say($"no {Filters[_filter]} here", true); return; }
         int i = targets.FindIndex(t => t.Id == _targetId);
         i = i < 0 ? (dir > 0 ? 0 : targets.Count - 1) : (i + dir + targets.Count) % targets.Count;
-        _targetId = targets[i].Id; _arrived = false; _nextPing = 0;
+        _targetId = targets[i].Id; _arrived = false; _nextPing = 0; _picked = true; _visited = 0;
         Logger.Info("Nav", $"target {targets[i].Class} #{targets[i].Id}");
         Announce(player, targets[i], false);
     }
