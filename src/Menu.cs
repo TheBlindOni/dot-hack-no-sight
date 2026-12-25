@@ -34,6 +34,9 @@ internal static unsafe class Menu
     private static readonly short[] DownTail = { 0xFF, 0x47, 0x64, 0x8B, 0x47, 0x64 };
     private static readonly short[] SaveDrawPattern = {
         0x4C,0x8B,0xDC,0x55,0x56,0x41,0x57,0x49,0x8D,0x6B,0xA1,0x48,0x81,0xEC,0xC0,0x00,0x00,0x00,0x48,0x8B,0x05,-1,-1,-1,-1 };
+    private static readonly short[] SaveDrawPattern23 = { 0x4C,0x8B,0xDC,0x55,0x56,0x41,0x57,0x49,0x8D,0x6B,0xA1,0x48,0x81,0xEC,0xD0,0x00,0x00,0x00,0x48,0x8B,0x05,-1,-1,-1,-1 };   // Volumes 2 and 3
+    private static readonly short[] SaveDrawPattern4 = { 0x4C,0x8B,0xDC,0x55,0x56,0x41,0x57,0x49,0x8D,0x6B,0xC8,0x48,0x81,0xEC,0x20,0x01,0x00,0x00,0x48,0x8B,0x05,-1,-1,-1,-1 };
+    public static bool ReadsSaves;   // the save files are read here, so the list reader leaves them alone
 
     [Function(CallingConventions.Microsoft)] public delegate long SetItemsFn(IntPtr menu, IntPtr items, int count);
     [Function(CallingConventions.Microsoft)] public delegate long MoveFn(IntPtr menu);
@@ -52,7 +55,8 @@ internal static unsafe class Menu
         long m = module.ToInt64();
         long set = GameText.FindIn(module, SetItemsPattern);
         long up = FindMove(module, UpTail), down = FindMove(module, DownTail);
-        long draw = GameText.FindIn(module, SaveDrawPattern);
+        int volume = Layout.Of(file) != null && Layout.Known ? Layout.Now.Volume : 0; ReadsSaves = false; _slotsGlobal = 0; _getMessage = null;
+        long draw = volume == 0 ? 0 : GameText.FindIn(module, volume switch { 1 => SaveDrawPattern, 4 => SaveDrawPattern4, _ => SaveDrawPattern23 });
         Logger.Info("Menu", $"menus in {file}: set items {Hex(set, m)}, up {Hex(up, m)}, down {Hex(down, m)}, save files {Hex(draw, m)}");
         if (set != 0)
         {
@@ -71,17 +75,17 @@ internal static unsafe class Menu
         {
             byte* d = (byte*)draw;
             // the record table pointer is loaded by "mov r8, [rip+disp]" at +0x461 in this build
-            if (d[0x461] == 0x4C && d[0x462] == 0x8B && d[0x463] == 0x05) _slotsGlobal = draw + 0x468 + *(int*)(d + 0x464);
-            long gm = draw - 0x618250 + 0x101DD0;
+            if (volume == 1 && d[0x461] == 0x4C && d[0x462] == 0x8B && d[0x463] == 0x05) _slotsGlobal = draw + 0x468 + *(int*)(d + 0x464);
+            long gm = volume == 1 ? draw - 0x618250 + Layout.Now.GetMessage : m + Layout.Now.GetMessage;
             byte* g = (byte*)gm;
             if (gm > m && g[0] == 0x48 && g[1] == 0x89 && g[2] == 0x5C && g[5] == 0x57 && g[10] == 0x48 && g[11] == 0x63 && g[12] == 0xD9)
                 _getMessage = Marshal.GetDelegateForFunctionPointer<GetMessageFn>((IntPtr)gm);
             Logger.Info("Menu", $"save file records {Hex(_slotsGlobal, m)}, message lookup {(_getMessage == null ? "not found" : Hex(gm, m))}");
-            if (_slotsGlobal != 0)
+            if (_slotsGlobal != 0 || (volume > 1 && _getMessage != null))
             {
                 IHook<DrawFn>? h = null;
                 DrawFn f = (w, a) => { h!.OriginalFunction(w, a); try { OnSaveDraw(w); } catch { } };
-                h = Program.Hooks.CreateHook(f, draw).Activate(); Keep.Add(f); Keep.Add(h);
+                h = Program.Hooks.CreateHook(f, draw).Activate(); ReadsSaves = true; Keep.Add(f); Keep.Add(h);
             }
         }
     }
@@ -188,9 +192,27 @@ internal static unsafe class Menu
         if (same) return;
         _lastWindow = (long)w; _lastSlot = slot;
         string text = $"File {slot + 1}, ";
-        long table = _slotsGlobal == 0 ? 0 : *(long*)_slotsGlobal;
+        var L = Layout.Now;
+        // Volume 1 reads the game's table of save files. The later volumes keep their own copy in the window: 0x30 bytes
+        // for each file from +0x2A0, and from +0x5A0 a byte each that is 0 for an empty file.
+        long table = L.Volume > 1 ? (long)w + 0x2A0 : _slotsGlobal == 0 ? 0 : *(long*)_slotsGlobal;
         byte* rec = slot < 0x10 && table > 0x10000 ? (byte*)(table + slot * 0x30) : null;
-        if (rec == null || rec[0] == 0) text += Msg(0x5EC, "No Data");
+        if (rec == null || (L.Volume > 1 ? *(byte*)(w + 0x5A0 + slot) : rec[0]) == 0) text += Msg(L.NoData, "No Data");
+        else if (L.Volume > 1)
+        {
+            short chapter = *(short*)(rec + 0x1E);
+            string second = rec[1] != 0 ? Msg(L.Finished + 1, "") : "";
+            if (L.Volume == 4)
+            {
+                // Volume 4 names its chapters by text key, so the text reader puts the words in.
+                string key = rec[1] != 0 ? "MHLP_VOL_4" : $"MHLP_EVID_4_{Math.Clamp(chapter - 0x70, 0, 9) + 1:00}";
+                Focus.Post(new FocusLine { Kind = "menu", Context = $"File {slot + 1}", NameKey = key, Value = second, Moved = true });
+                Choice.RecentAt = now;
+                Logger.Info("Menu", $"save file under cursor: {slot + 1}, {key} {second}");
+                return;
+            }
+            text += rec[1] != 0 ? Msg(L.Finished, "") + " " + second : Msg(L.Chapter + chapter, "");
+        }
         else
         {
             short chapter = *(short*)(rec + 0x1E);
@@ -199,7 +221,7 @@ internal static unsafe class Menu
         }
         text = text.Trim().TrimEnd(',');
         Focus.Post("menu", text, 0, 0, true);
-        lock (Choice.RecentLines) { Choice.RecentLines.Add(Msg(0x5EC, "No Data")); }
+        lock (Choice.RecentLines) { Choice.RecentLines.Add(Msg(L.NoData, "No Data")); }
         Choice.RecentAt = now;
         Logger.Info("Menu", $"save file under cursor: {text}");
     }

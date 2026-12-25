@@ -169,21 +169,33 @@ internal static unsafe class Focus
         Hook(file, module, "game options", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B F1 0F 29 74 24 60 48 8B 0D ?? ?? ?? ??", GameOptions);
         Hook(file, module, "data manager yes/no", "40 55 53 57 41 57 48 8D AC 24 58 FF FF FF 48 81 EC A8 01 00 00 48 8B 05 ?? ?? ?? ??", SaveYesNo);
         Hook(file, module, "memory card yes/no", "4C 8B DC 55 57 49 8D 6B 88 48 81 EC 68 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 F3 0F 10 89 1C 08 00 00", SaveYesNo);
-        // Volume 1 only so far: the other volumes have these screens, but their functions haven't been found.
+        // The same screens in every volume, but compiled differently in each, so each has its own pattern.
+        if (Layout.Of(file) == null || !Layout.Known) return;
         _vol1 = file.Contains("vol1", StringComparison.OrdinalIgnoreCase); _party = 0;
-        long g = Locate(file, module, "party members", "48 8B 05 ?? ?? ?? ?? 48 63 CA 48 8B 74 C8 68");
-        if (_vol1 && g != 0)
-        {
-            _party = g + 7 + *(int*)(g + 3);
-            Hook2(file, module, "item target", "85 D2 0F 85 ?? ?? ?? ?? 41 56 48 83 EC 30 FF 81 DC 00 00 00 4C 8B F1 F6 41 10 40", ItemTarget);
-            Hook2(file, module, "whose items", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B E9 85 D2", WhoseItems);
-        }
         if (_vol1)
         {
-            Hook(file, module, "skill trigger", "40 56 48 81 EC 30 04 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 04 00 00", SkillTrigger, () => _skill = -1);
-            // Called by the skill trigger's update with the id of the skill to describe; not called for an empty button.
-            Hook2(file, module, "skill description", "40 55 41 57 48 81 EC 48 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 02 00 00", (o, _) => _skill = (int)(long)o);
+            long g = Locate(file, module, "party members", "48 8B 05 ?? ?? ?? ?? 48 63 CA 48 8B 74 C8 68");
+            if (g != 0) _party = g + 7 + *(int*)(g + 3);
         }
+        else _party = module.ToInt64() + Layout.Now.Party;
+        if (_party != 0)
+        {
+            Hook2(file, module, "item target", "85 D2 0F 85 ?? ?? ?? ?? 41 56 48 83 EC 30 FF 81 ?? 00 00 00 4C 8B F1 F6 41 10 40", ItemTarget);
+            Hook2(file, module, "whose items", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B E9 85 D2", WhoseItems);
+        }
+        int volume = Layout.Now.Volume;
+        Hook(file, module, "skill trigger", volume switch
+        {
+            1 => "40 56 48 81 EC 30 04 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 04 00 00",
+            2 => "40 53 56 41 55 41 56 48 81 EC 38 04 00 00 48 8B 05 ?? ?? ?? ??",
+            3 => "40 53 48 81 EC 40 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 01 00 00",
+            _ => "40 53 48 81 EC 30 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 01 00 00 48 89 B4 24 48 01 00 00"
+        }, SkillTrigger, () => _skill = -1);
+        // Called by the skill trigger's update with the id of the skill to describe; not called for an empty button.
+        // Volumes 3 and 4 pass the place to write the text first, and the id second.
+        if (volume >= 3) Hook2(file, module, "skill description", "40 57 41 55 48 83 EC 38 4C 63 EA 48 8B F9 C6 01 00 85 D2 0F 88", (_, id) => _skill = id);
+        else Hook2(file, module, "skill description", volume == 1 ? "40 55 41 57 48 81 EC 48 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 02 00 00"
+            : "40 57 41 57 48 81 EC 48 02 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4", (o, _) => _skill = (int)(long)o);
     }
 
     // ---- title and Terminal Disc ------------------------------------------------------------------------------
@@ -299,7 +311,7 @@ internal static unsafe class Focus
         long sig = 1469598103934665603; for (int i = 0; i < len; i++) sig = (sig ^ t[i]) * 1099511628211;
         if (!Changed((long)w, sig * 31 + cur, out bool moved) || len == 0) return;
         string cls = World.ClassNameOf(*(IntPtr*)w);
-        if (_vol1 && cls == "SaveDataList") return;   // Menu reads these with their chapter
+        if (Menu.ReadsSaves && cls == "SaveDataList") return;   // Menu reads these with their chapter
         Post(new FocusLine { Kind = "list", Owner = (long)w, Name = Encoding.UTF8.GetString(t, (int)len), At = (int)cur + 1, Of = (int)n, Moved = moved });
         Logger.Info("Focus", $"{cls} {cur + 1} of {n}{(moved ? "" : " (opened)")}");
     }
@@ -320,7 +332,8 @@ internal static unsafe class Focus
         if (!Changed((long)w, cur * 100 + state, out bool moved)) return;
         byte* row = (byte*)(begin + cur * 0x28);
         string name = Text(*(long*)(row + 0x18) > 15 ? *(long*)row : (long)row), job = "";
-        if (_vol1 && info != 0) { string full = Text(*(long*)(info + 0xE8)); if (full.Length > 0) name = full; job = Text(*(long*)(info + 0x130)); }
+        int late = Layout.Now.Volume > 1 ? 8 : 0;   // the panel's texts are 8 bytes further on in Volumes 2 to 4
+        if (info != 0) { string full = Text(*(long*)(info + 0xE8 + late)); if (full.Length > 0) name = full; job = Text(*(long*)(info + 0x130 + late)); }
         // 3 starts a scene when confirmed; what to call it isn't known, so it is only logged.
         string can = state switch { 0 => "available", 1 => "not available", 2 => "in your party", _ => "" };
         if (can.Length == 0) Doubt($"party state {state} for {name}");
@@ -382,16 +395,40 @@ internal static unsafe class Focus
     // ---- Volume 1 ---------------------------------------------------------------------------------------------
 
     private static long _party;   // where the party is kept: a short with the number of members, their pointers from +0x68
-    private static long Member(int place) => place is < 0 or > 2 || !Read(_party, out long p) || !Read(p, out short n) || place >= n || !Read(p + 0x68 + 8 * place, out long c) ? 0 : c;
+    private static long Member(int place) => _vol1 ? Member1(place) : MemberByNumber(place);
+    private static long Member1(int place) => place is < 0 or > 2 || !Read(_party, out long p) || !Read(p, out short n) || place >= n || !Read(p + 0x68 + 8 * place, out long c) ? 0 : c;
+    // Volumes 2 to 4, as the game does it (Volume 2 0x53BE00): party +0x7C is the group, +0x64 the members' numbers as
+    // shorts. The manager's first pointer is the first group (+0x10 next, +0x40 its number, +0x18 first object, +0x2C how
+    // many), and an object has its next at +0x18 and its number at +0x24.
+    private static long MemberByNumber(int place)
+    {
+        if (place is < 0 or > 2 || _party == 0 || !Read(_party, out long p) || !Read(p + 0x7C, out int group) || !Read(p + 0x64 + 2 * place, out short number)) return 0;
+        long mgr = _party - Layout.Now.Party + Layout.Now.Groups;
+        if (!Read(mgr, out long m) || !Read(m, out long g)) return 0;
+        for (int i = 0; i < 512 && g > 0x10000; i++)
+        {
+            if (!Read(g + 0x40, out int no)) return 0;
+            if (no != group) { if (!Read(g + 0x10, out g)) return 0; continue; }
+            if (!Read(g + 0x2C, out short count) || !Read(g + 0x18, out long o)) return 0;
+            for (int k = 0; k < count && k < 256 && o > 0x10000; k++)
+            {
+                if (!Read(o + 0x24, out short n)) return 0;
+                if (n == number) return o;
+                if (!Read(o + 0x18, out o)) return 0;
+            }
+            return 0;
+        }
+        return 0;
+    }
     private static string? NameKeyOf(long member) => member != 0 && Read(member + 0x2C, out short id) && id is >= 0 and < 100 ? $"spcName_{id:000}_A" : null;
 
     // Choosing who an item is used on (0x553210(window, 0) each frame). The member using it (window +0x64) keeps the target
-    // at +0x198 (group) and +0x19C (number); each member's own are at +0x20 and +0x24.
+    // at +0x198 (group) and +0x19C (number) in Volume 1, elsewhere see Layout; each member's own are at +0x20 and +0x24.
     private static void ItemTarget(IntPtr w, int drawing)
     {
         if (drawing != 0) return;
         long user = Member(*(int*)(w + 0x64));
-        if (user == 0 || !Read(user + 0x198, out int group) || !Read(user + 0x19C, out short number)) return;
+        if (user == 0 || !Read(user + Layout.Now.ItemTarget, out int group) || !Read(user + Layout.Now.ItemTarget + 4, out short number)) return;
         for (int i = 0; i < 3; i++)
         {
             long c = Member(i);
@@ -414,11 +451,25 @@ internal static unsafe class Focus
     private static readonly string[] TriggerIcon = { "<iconTRIANGLE>", "<iconSQUARE>", "<iconCIRCLE>", "<iconCROSS>" };
     private static void SkillTrigger(IntPtr w)
     {
-        int choosing = *(int*)(w + 0x60), button = *(int*)(w + 0x64), which = *(int*)(w + 0x74), cur = *(int*)(w + 0x78);
+        int choosing = *(int*)(w + 0x60), button = *(int*)(w + 0x64), which = 0, cur = 0, of = 0;
+        if (choosing is 2 or 3) return;   // Volumes 2 to 4: the lesson shown the first time, read as a message
+        if (_vol1)
+        {
+            which = *(int*)(w + 0x74); cur = *(int*)(w + 0x78);
+            if (choosing == 1 && which is >= 0 and <= 2 && Read(*(long*)(w + 0xA0 + 8 * which) + 4, out int n) && n is > 0 and < 200 && cur < n) of = n;
+        }
+        else if (choosing == 1)
+        {
+            // Volumes 2 to 4 have a list of its own at +0x150: row x columns + place in the row, and lines of 0x28 bytes.
+            long l = *(long*)(w + 0x150);
+            if (!Read(l + 0x94, out int line) || !Read(l + 0x7C, out int columns) || !Read(l + 0x9C, out int place) || !Read(l + 0x28, out long first) || !Read(l + 0x30, out long end)) return;
+            cur = line * columns + place; long rows = (end - first) / 0x28;
+            if (cur < 0 || rows is < 0 or > 1000 || cur >= rows) { Doubt($"skill trigger list {cur} of {rows}"); return; }
+            of = (int)rows;
+        }
         if (button is < 0 or > 3 || choosing is not (0 or 1)) { Doubt($"skill trigger button {button}, step {choosing}"); return; }
         if (!Changed((long)w, choosing * 100000L + button * 10000 + which * 1000 + cur, out _)) return;
         if (choosing == 0) { Post(new FocusLine { Kind = "trigger", Owner = (long)w, Context = TriggerIcon[button], Name = _skill < 0 ? "empty" : "", NameFromHelp = _skill >= 0, Moved = true }); return; }
-        int of = which is >= 0 and <= 2 && Read(*(long*)(w + 0xA0 + 8 * which) + 4, out int n) && n is > 0 and < 200 && cur < n ? n : 0;
         Post(new FocusLine { Kind = "trigger", Owner = (long)w, NameFromHelp = true, At = of > 0 ? cur + 1 : 0, Of = of, Moved = true });
     }
 }

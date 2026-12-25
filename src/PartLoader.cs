@@ -91,20 +91,22 @@ internal static unsafe class PartLoader
         }
         Logger.Info("Loader", $"{file} loaded at 0x{h.ToInt64():X}, hooking before it runs");
         GameText.Install(file, h);
-        World.Install(file, h);
+        bool known = Layout.Choose(file, h);
+        if (known) World.Install(file, h);
         Pad.Attach(file, h);
         Choice.Install(file, h);
         Menu.Install(file, h);
         Focus.Install(file, h);
+        Forum.Install(file, h);
+        HitNav.Install(file, h);
+        Pathing.Install(file, h);
+        if (!known) return;
         Mail.Install(file, h);
         Chaos.Install(file, h);
         Shots.Install(file, h);
-        Forum.Install(file, h);
-        HitNav.Install(file, h);
         TileNav.Install(file, h);
         Combat.Install(file, h);
         Objectives.Install(file, h);
-        Pathing.Install(file, h);
         Logger.Flush();
     }
 

@@ -31,10 +31,11 @@ internal sealed class Thing
 
 internal static unsafe class World
 {
-    // 8B 81 20 01 00 00 48 8B D1 89 81 40 01 00 00 8B 81 24 01 00 00 89 81 44 01 00 00 8B 81 28 01 00 00
+    // mov eax,[rcx+placed]; mov rdx,rcx; mov [rcx+placed+20],eax; and so on. The offsets themselves are left open
+    // (0x120 in Volume 1, 0xE0 in 2, 0x160 in 3 and 4) and checked against Layout once found.
     private static readonly short[] SyncPattern = {
-        0x8B,0x81,0x20,0x01,0x00,0x00,0x48,0x8B,0xD1,0x89,0x81,0x40,0x01,0x00,0x00,0x8B,0x81,0x24,0x01,0x00,0x00,
-        0x89,0x81,0x44,0x01,0x00,0x00,0x8B,0x81,0x28,0x01,0x00,0x00 };
+        0x8B,0x81,-1,-1,0x00,0x00,0x48,0x8B,0xD1,0x89,0x81,-1,-1,0x00,0x00,0x8B,0x81,-1,-1,0x00,0x00,
+        0x89,0x81,-1,-1,0x00,0x00,0x8B,0x81,-1,-1,0x00,0x00 };
     [Function(CallingConventions.Microsoft)] public delegate void SyncFn(IntPtr gobj);
     private static readonly List<object> Keep = new();
     private static readonly object Gate = new();
@@ -62,20 +63,26 @@ internal static unsafe class World
         if (Program.Hooks == null) return;
         long addr = GameText.FindIn(moduleBase, SyncPattern);
         if (addr == 0) { Logger.Info("World", $"object sync not found in {file}"); return; }
+        var L = Layout.Now;
+        int placed = *(int*)(addr + 2);
+        if (placed != L.Placed) { Logger.Info("World", $"object position is at +0x{placed:X} in {file}, expected +0x{L.Placed:X}: objects not read"); return; }
         byte* b = (byte*)moduleBase; int pe = *(int*)(b + 0x3C);
         _modLo = moduleBase.ToInt64(); _modHi = _modLo + *(int*)(b + pe + 0x50);
         lock (Gate) { Things.Clear(); ClassOfVtable.Clear(); }
         _file = file;
         long cs = GameText.FindIn(moduleBase, CameraPattern);
+        if (cs != 0 && *(byte*)(cs + 15) != L.Eye) cs = 0;   // the eye is kept somewhere else in this build
         _cameraGlobal = cs == 0 ? 0 : cs + 13 + *(int*)(cs + 9);
         Logger.Info("World", cs == 0 ? $"camera not found in {file}" : $"camera global in {file} at offset 0x{_cameraGlobal - _modLo:X}");
         Logger.Info("World", $"object sync in {file} at 0x{addr:X} (offset 0x{addr - _modLo:X})");
         IHook<SyncFn>? hook = null;
         long gs = GameText.FindIn(moduleBase, GroupPattern);
         _groupGlobal = gs == 0 ? 0 : gs + 6 + 7 + *(int*)(gs + 9);
-        Logger.Info("World", gs == 0 ? $"object groups not found in {file}" : $"object groups global in {file} at offset 0x{_groupGlobal - _modLo:X}");
+        if (L.Volume > 1) _groupGlobal = _modLo + L.Groups;   // Volume 2 has no code this pattern fits
+        Logger.Info("World", _groupGlobal == 0 ? $"object groups not found in {file}" : $"object groups global in {file} at offset 0x{_groupGlobal - _modLo:X}");
         long ss = GameText.FindIn(moduleBase, SpawnPattern);
         _spawnGlobal = ss == 0 ? 0 : ss + 7 + *(int*)(ss + 3);
+        if (L.Volume > 1) _spawnGlobal = _modLo + L.Spawns;
         long fs = GameText.FindIn(moduleBase, AreaStatePattern);
         _areaGlobal = fs == 0 ? 0 : fs + 7 + *(int*)(fs + 3);
         Logger.Info("World", $"spawn list global at 0x{(_spawnGlobal == 0 ? 0 : _spawnGlobal - _modLo):X}, area state at 0x{(_areaGlobal == 0 ? 0 : _areaGlobal - _modLo):X}");
@@ -91,7 +98,7 @@ internal static unsafe class World
 
     // The field camera (Ghidra: FUN_180267EF0 sets it): eye at +0x60, look-at point at +0x70, z up.
     // Its global is found by the setter's bytes: 48 83 EC 38 8B 02 48 8B 0D [rel32] 89 41 60 4C 8D 51 60 8B 42 04 4C 8D 49 70
-    private static readonly short[] CameraPattern = { 0x48,0x83,0xEC,0x38,0x8B,0x02,0x48,0x8B,0x0D,-1,-1,-1,-1,0x89,0x41,0x60,0x4C,0x8D,0x51,0x60,0x8B,0x42,0x04,0x4C,0x8D,0x49,0x70 };
+    private static readonly short[] CameraPattern = { 0x48,0x83,0xEC,0x38,0x8B,0x02,0x48,0x8B,0x0D,-1,-1,-1,-1,0x89,0x41,-1,0x4C,0x8D,0x51,-1,0x8B,0x42,0x04 };
     private static long _cameraGlobal;
     public static bool CameraTarget(out float x, out float y)
     {
@@ -99,7 +106,7 @@ internal static unsafe class World
         if (_cameraGlobal == 0) return false;
         long cam = *(long*)_cameraGlobal;
         if (cam < 0x10000 || (cam & 7) != 0) return false;
-        float* at = (float*)(cam + 0x70);
+        float* at = (float*)(cam + Layout.Now.LookAt);
         x = at[0]; y = at[1];
         return float.IsFinite(x) && float.IsFinite(y);
     }
@@ -110,7 +117,7 @@ internal static unsafe class World
         if (_cameraGlobal == 0) return false;
         long cam = *(long*)_cameraGlobal;
         if (cam < 0x10000 || (cam & 7) != 0) return false;
-        float* eye = (float*)(cam + 0x60), at = (float*)(cam + 0x70);
+        float* eye = (float*)(cam + Layout.Now.Eye), at = (float*)(cam + Layout.Now.LookAt);
         float dx = at[0] - eye[0], dy = at[1] - eye[1], d = MathF.Sqrt(dx * dx + dy * dy);
         if (!float.IsFinite(d) || d < 1e-3f) return false;
         a = dx / d; b = dy / d; return true;
@@ -152,12 +159,7 @@ internal static unsafe class World
     private static long _spawnGlobal, _areaGlobal;
     private static List<Thing> _placed = new();
     private static string _placedLogKey = "";
-    private static string? PlacedClass(int cat, int type) => cat == 5 ? "ccGobjEnemyNormalS" : cat != 6 ? null : type switch
-    {
-        0x0B => "ccGobjGimItemBox", 0x0D or 0x60 => "ccGobjGimBreakObjD01", 4 => "ccGobjGimTimBarrel", 0x6B => "ccGobjGimTimBox",
-        9 => "ccGobjGimItemStatue", 0x0E => "ccGobjGimPlatformD",
-        0x0C or 0x24 or 0x25 or 0x26 => "ccGobjGimDungeonDoor", 0x36 or 0x37 or 0x38 => "ccGobjGimTrapBox", _ => null
-    };
+    private static string? PlacedClass(int cat, int type) => cat == 5 ? "ccGobjEnemyNormalS" : cat != 6 ? null : Layout.Now.Gadget(type);
     private static void WalkPlaced()
     {
         var list = new List<Thing>();
@@ -167,17 +169,17 @@ internal static unsafe class World
             if (Ptr(mgr) && Ptr(st))
             {
                 int area = *(int*)(st + 0xC); short a1 = *(short*)(st + 0x10), fl = *(short*)(st + 0x12), a3 = *(short*)(st + 0x14);
-                long r = *(long*)mgr; int n = 0;
+                long r = *(long*)mgr; int n = 0, ra = Layout.Now.RecArea, rp = Layout.Now.RecPart, at = Layout.Now.RecAt;
                 var counts = new Dictionary<string, int>();
                 while (Ptr(r) && n++ < 4096)
                 {
                     int state = *(int*)(r + 0x14), cat = *(int*)(r + 0x20); short type = *(short*)(r + 0x24);
-                    bool here = *(int*)(r + 0x34) == area && *(short*)(r + 0x38) == a1 && *(short*)(r + 0x3A) == fl && *(short*)(r + 0x3C) == a3;
+                    bool here = *(int*)(r + ra) == area && *(short*)(r + rp) == a1 && *(short*)(r + rp + 2) == fl && *(short*)(r + rp + 4) == a3;
                     if (here)
                     {
                         string ck = $"cat {cat} type 0x{type:X} state {state}"; counts[ck] = counts.TryGetValue(ck, out var k) ? k + 1 : 1;
                         string? cls = PlacedClass(cat, type);
-                        float x = *(float*)(r + 0x40), y = *(float*)(r + 0x44), z = *(float*)(r + 0x48);
+                        float x = *(float*)(r + at), y = *(float*)(r + at + 4), z = *(float*)(r + at + 8);
                         if (state == 1 && cls != null && float.IsFinite(x) && float.IsFinite(y) && float.IsFinite(z) && (x != 0 || y != 0))
                             list.Add(new Thing { Address = (IntPtr)r, Class = cls, Kind = KindOf(cls), X = x, Y = y, Z = z, Id = 600000 + n, Placed = true, Label = cls == "ccGobjGimDungeonDoor" ? "Steam Door" : "" });
                     }
@@ -235,16 +237,17 @@ internal static unsafe class World
         if (vt < _modLo || vt >= _modHi) return;
         // Position as drawn: the object's model (gobj+0x90) at +0x90. Plain objects copy +0x120 there (0x45E4C0);
         // the player copies its live position from +0xE0 (ccGobjPc update 0x504280). Fall back to +0x120.
-        float* p = (float*)(g + 0x120);
-        long model = *(long*)(g + 0x90);
+        var L = Layout.Now;   // the offsets named in these notes are Volume 1's
+        float* p = (float*)(g + L.Placed);
+        long model = *(long*)(g + L.Model);
         if (model > 0x10000 && (model & 7) == 0) p = (float*)(model + 0x90);
         float x = p[0], y = p[1], z = p[2];
         // Some town doors' models sit at 0 0 0 (a second @HOME in Mac Anu, the Bike Shop, Wooden Boxes): their
         // own placement at +0x120 is used then, so they can be found at all.
-        if (x == 0 && y == 0 && z == 0) { float* q = (float*)(g + 0x120); if (float.IsFinite(q[0]) && (q[0] != 0 || q[1] != 0)) { x = q[0]; y = q[1]; z = q[2]; } }
+        if (x == 0 && y == 0 && z == 0) { float* q = (float*)(g + L.Placed); if (float.IsFinite(q[0]) && (q[0] != 0 || q[1] != 0)) { x = q[0]; y = q[1]; z = q[2]; } }
         // Avatars (AvatarBase: Skeith, Tarvos...) keep their model at +0xA8 and their live position at +0xE0
         // (FUN_1804786E0): +0x90 and +0x120 read 0 0 0, so 0.9.37 had "no player" for four whole Avatar battles.
-        if (x == 0 && y == 0 && z == 0) { float* e = (float*)(g + 0xE0); if (float.IsFinite(e[0]) && (e[0] != 0 || e[1] != 0 || e[2] != 0)) { x = e[0]; y = e[1]; z = e[2]; } }
+        if (x == 0 && y == 0 && z == 0) { float* e = (float*)(g + L.Live); if (float.IsFinite(e[0]) && (e[0] != 0 || e[1] != 0 || e[2] != 0)) { x = e[0]; y = e[1]; z = e[2]; } }
         if (!float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z)) return;
         long now = Environment.TickCount64;
         lock (Gate)
@@ -266,7 +269,7 @@ internal static unsafe class World
             // read state 1, before 2. So state 2, or state 1 after 2, means open.
             if (t.Class == "ccGobjGimDungeonDoor")
             {
-                long sb = *(long*)(g + 0x98);
+                long sb = *(long*)(g + L.Block);
                 if (sb > 0x10000 && (sb & 3) == 0)
                 {
                     int s0 = *(int*)sb, s1 = *(int*)(sb + 4);
@@ -277,15 +280,15 @@ internal static unsafe class World
             }
             // Dungeon Warp Points: their link fields, logged once each, to learn how the game pairs them
             // (gimwp.cpp: the partner is found by +0x1E0 against another's +0x1D0).
-            if (t.Class == "ccGobjGimWarpPoint") { t.WarpIdx = *(short*)(g + 0x1E0); t.WarpFlags = *(byte*)(g + 0x1E2); }
+            if (t.Class == "ccGobjGimWarpPoint") { t.WarpIdx = *(short*)(g + L.WarpTo); t.WarpFlags = *(byte*)(g + L.WarpFlags); }
             if (t.Class == "ccGobjGimWarpPoint" && t.DoorLog == -1 && t.NameTries >= 200 && (x != 0 || y != 0) && (t.DoorLog = 0) == 0)
-                Logger.Info("World", $"Warp Point #{t.Id} at {x:0} {y:0}: type {*(short*)(g + 0x2C)}, 1D0 {*(int*)(g + 0x1D0)}, 1D4 {*(int*)(g + 0x1D4)}, 1E0 {*(short*)(g + 0x1E0)}, 1E2 {*(byte*)(g + 0x1E2)}");
+                Logger.Info("World", $"Warp Point #{t.Id} at {x:0} {y:0}: type {*(short*)(g + 0x2C)}, from {*(int*)(g + L.WarpFrom)}, {*(int*)(g + L.WarpFrom + 4)}, to {*(short*)(g + L.WarpTo)}, flags {*(byte*)(g + L.WarpFlags)}");
             // Steam Blasters (ccGobjGimSteamTrap, update 0x4D61D0): state block at +0x98, int state and byte
             // +0x10 "working". State 1 blows steam for 90 frames, then state 0x0B (steam off) for about a second
             // plus the end of its animation, then 1 again. Not working (a Steam Switch hit) means it stays off.
             if (t.Class == "ccGobjGimSteamTrap")
             {
-                long sb = *(long*)(g + 0x98);
+                long sb = *(long*)(g + L.Block);
                 if (sb > 0x10000 && (sb & 3) == 0)
                 {
                     int s0 = *(int*)sb; byte on = *(byte*)(sb + 0x10);
@@ -342,16 +345,17 @@ internal static unsafe class World
         // ccGobjPc are the other players in town ("Wing", "NOVA", "Kestrel Clerk"); ccGobjSpc are the story
         // characters (Haseo, IYOTEN, Asta). The player is picked from these by the camera (PickPlayer).
         if (c is "ccGobjPc" or "ccGobjSpc") return Kind.Person;
-        if (c is "ccGobjBpc" or "ccGobjSpcEnd" || c.StartsWith("ccGobjBattleAISpc") || c.StartsWith("ccPuppet")) return Kind.Party;
+        if (c is "ccGobjBpc" or "ccGobjSpcEnd" or "ccGobjSpcAida" or "ccGobjSpcFia" or "ccGobjSpcTen" or "ccGobjSpcTih" || c.StartsWith("ccGobjBattleAISpc") || c.StartsWith("ccPuppet")) return Kind.Party;
         if (c.Contains("Npc")) return Kind.Person;
         if (c.Contains("Enemy") || c is "ccGobjDoppel") return Kind.Enemy;   // Destroyers are dungeon traps, not enemies (0.9.47, TheBlindOni)
         // Avatar battles (RTTI AvatarBase): Haseo's Skeith (AvatarNewSkeith) is the player, the other avatars
         // (AvatarMagus, AvatarKite, AvatarMacha, AvatarTarvos...) are the enemy; shots, cameras and parts are not.
         if (IsAvatarEnemy(c)) return Kind.Enemy;
-        if (c.Contains("Door")) return Kind.Door;
+        if (c.Contains("TrapDoor")) return Kind.Other;   // Volumes 2 to 4: a trap in the floor, not a way through
+        if (c.Contains("Door") || c.Contains("OutDungEntrance")) return Kind.Door;
         if (c.Contains("Warp") || c.Contains("ChaosGate") || c.Contains("WPStart")) return Kind.Warp;
         if (c.Contains("ItemBox") || c.Contains("ItemStatue") || c.Contains("TimBox") || c.Contains("TrapBox") || c.Contains("TimBarrel") || c.Contains("BreakObj")) return Kind.Item;
-        if (c.Contains("Lift") || c.Contains("Platform") || c.Contains("EvMachine")) return Kind.Lift;
+        if (c.Contains("Lift") || c.Contains("Platform") || c.Contains("EvMachine") || c.Contains("Elevator")) return Kind.Lift;
         return Kind.Other;
     }
 
@@ -418,7 +422,7 @@ internal static unsafe class World
                 // Anu it made 18 "objectives" and the beacon kept going to the Captain, TheBlindOni.)
                 // Endrance (ccGobjSpcEnd) in the Arena is the champion Haseo fights, not party: 0.9.46 counted him as
                 // party in the Demon Palace final and no battle sound played (TheBlindOni).
-                if (c.Class == "ccGobjSpcEnd" && key.StartsWith("k2_", StringComparison.Ordinal)) c.Kind = Kind.Enemy;
+                if (c.Class.Length > 9 && c.Class.StartsWith("ccGobjSpc") && key.StartsWith("k2_", StringComparison.Ordinal)) c.Kind = Kind.Enemy;
                 // Story matches (the Demon Palace Tournament: Bordeaux, Negimaru, Grein) bring the other team as
                 // ccGobjSpc, like Haseo's own. The other team starts at the far end (y -400 to -482, 0.9.37 log);
                 // their names stay enemies for the rest of the visit, even when a scene makes them again elsewhere.
@@ -468,9 +472,11 @@ internal static unsafe class World
     private static readonly Dictionary<int, float> Moved = new();
     private static int _playerId;
     public static bool IsAvatarSelf(string c) => c.StartsWith("Avatar") && c.Contains("Skeith") && !IsAvatarPart(c);
-    public static bool IsAvatarEnemy(string c) => c.StartsWith("Avatar") && !c.Contains("Skeith") && !IsAvatarPart(c);
+    public static bool IsAvatarEnemy(string c) => (c.StartsWith("Avatar") && !c.Contains("Skeith") || c.StartsWith("AidaGateKeeper") || c.StartsWith("AidaOswald") || c.StartsWith("AidaVictorian")) && !IsAvatarPart(c);
+    // The AIDA bosses of Volumes 2 to 4 (AidaGateKeeper, AidaOswald, AidaVictorian) are Avatars to the game too: same base class.
     private static bool IsAvatarPart(string c) => c.Contains("Shot") || c.Contains("Cam") || c.Contains("Plugin") || c.Contains("Field") || c.Contains("Control")
-        || c.Contains("Gauge") || c.Contains("Message") || c.Contains("Root") || c.Contains("Option") || c.Contains("Drain") || c.Contains("Funnel") || c.Contains("Beam");
+        || c.Contains("Gauge") || c.Contains("Message") || c.Contains("Root") || c.Contains("Option") || c.Contains("Drain") || c.Contains("Funnel") || c.Contains("Beam")
+        || c.Contains("BackPack") || c.Contains("Sickle") || c.Contains("Pattern");   // what the later Skeiths carry, Volumes 3 and 4
     public static bool AvatarBattle;
     private static readonly HashSet<string> ArenaFoes = new();
     public static volatile List<(float FX, float FY, float TX, float TY)> GameWarps = new();

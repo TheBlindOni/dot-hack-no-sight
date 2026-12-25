@@ -101,7 +101,7 @@ internal static unsafe class HitNav
             try
             {
                 Thread.Sleep(1500);   // let the field finish placing its pieces
-                long arr = 0; if (!Rd(fld + 0xD88, &arr, 8) || arr < 0x10000) { Logger.Info("HitNav", "field collision table not readable"); return; }
+                long arr = 0; if (!Rd(fld + Layout.Now.Collision, &arr, 8) || arr < 0x10000) { Logger.Info("HitNav", "field collision table not readable"); return; }
                 var meshes = new List<float[]>(); int pieces = 0, tris = 0, rowConv = 0, colConv = 0;
                 var ent = new byte[0x60];
                 for (int cell = 0; cell < 1600; cell++)

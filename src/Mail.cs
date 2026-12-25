@@ -20,7 +20,7 @@ internal static unsafe class Mail
 {
     private static readonly short[] UpdatePattern = {
         0x48,0x8B,0xC4,0x48,0x89,0x58,0x10,0x48,0x89,0x70,0x18,0x48,0x89,0x78,0x20,0x55,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,
-        0x48,0x8D,0xA8,0x28,0xFF,0xFF,0xFF,0x48,0x81,0xEC,0xB0,0x01,0x00,0x00,0x44,0x0F };
+        0x48,0x8D,0xA8,-1,0xFF,0xFF,0xFF,0x48,0x81,0xEC,-1,0x01,0x00,0x00,0x44,0x0F };
     [Function(CallingConventions.Microsoft)] public delegate long UpdateFn(IntPtr mail, uint pad);
     private static readonly List<object> Keep = new();
     private static long _table, _lo, _hi, _lastRec, _seenAt;
@@ -38,7 +38,7 @@ internal static unsafe class Mail
         if (p == 0) { Logger.Info("Mail", $"mail station not found in {file}"); return; }
         byte* b = (byte*)m; int pe = *(int*)(b + 0x3C);
         _lo = m; _hi = m + *(int*)(b + pe + 0x50);
-        _table = p - 0x56B9E0 + 0xB04D40;
+        _table = Layout.Now.Volume == 1 ? p - 0x56B9E0 + Layout.Now.MailTable : m + Layout.Now.MailTable;
         string first = Key(*(long*)_table);
         if (!first.EndsWith("_2subject")) { Logger.Info("Mail", $"mail text table not where expected in {file} ({first}), list not read"); _table = 0; }
         Logger.Info("Mail", $"mail station in {file} at 0x{p - m:X}, text table {(_table == 0 ? "not found" : $"0x{_table - m:X}")}");
@@ -70,7 +70,7 @@ internal static unsafe class Mail
         if (sig != _lastGreet) { _lastGreet = sig; Greet.Enqueue((g0, g1, g2, g3)); }
         if (_table == 0) return;
         int cur = *(short*)(w + 0x1E4);
-        long rec = *(long*)(w + 0x4A70);
+        long rec = *(long*)(w + Layout.Now.MailRecord);
         if (rec < 0x10000 || (cur == _lastCur && rec == _lastRec)) return;
         _lastCur = cur; _lastRec = rec;
         int id = *(int*)rec;

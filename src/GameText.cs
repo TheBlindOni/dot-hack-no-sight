@@ -340,14 +340,17 @@ internal static class GameText
         }
         foreach (var t in now2) if (KeyOfText.TryGetValue(t, out var tk) && tk == "MC_GRT_MSG3") { _toAt = now; break; }
         // The forum's cursor (Forum.cs): the row's title and writer, from the board drawn on screen.
-        while (Forum.Moved.TryDequeue(out var fm))
+        // A board just opened hasn't drawn its texts yet, so its first title is tried again for a moment.
+        while (Forum.Moved.TryDequeue(out var moved1)) { _threadWait = moved1; _threadAt = now; }
+        if (_threadWait is { } fm && now - _threadAt < 1500)
         {
             string pre = _bbsPrefix;
             string b = pre.Length > 0 ? $"{pre}_{fm.Post + 1:000}" : "";
             string title = b.Length > 0 && Known.TryGetValue(b + "_2title", out var tt) ? Clean(tt) : "";
             string nick = b.Length > 0 && Known.TryGetValue(b + "_1nickname", out var nn) ? Clean(nn) : "";
-            Logger.Info("ForumCursor", $"row {fm.Row + 1} of {fm.Rows}, board {fm.Board}, post {fm.Post}: {b} = {title} / {nick}");
-            if (title.Length > 0) { batch.Insert(0, title + (nick.Length > 0 ? ", by " + nick : "")); _bbsSaid[b] = now; }
+            if (title.Length > 0 || _threadLog != fm) Logger.Info("ForumCursor", $"row {fm.Row + 1} of {fm.Rows}, board {fm.Board}, post {fm.Post}: {b} = {title} / {nick}");
+            _threadLog = fm;
+            if (title.Length > 0) { batch.Insert(0, title + (nick.Length > 0 ? ", by " + nick : "") + (fm.Rows > 1 ? $", {fm.Row + 1} of {fm.Rows}" : "")); _bbsSaid[b] = now; _threadWait = null; cursorMoved = true; }
         }
         var mute = new HashSet<string>();
         List<string> screenSay = new();
@@ -397,23 +400,9 @@ internal static class GameText
                     if (rows.Count == 1) nm = rows[0];
                 }
                 if (nm != null) { clean = Clean(nm) + ". " + clean; if (now - _focusAt < 1500 && !clean.Contains("button")) { batch.Add(clean); continue; } }   // the cursor's help line: no wait
-                // Forum lists: titles and names scroll by as the cursor moves; the post being shown is read with
+                // Forum lists: the title under the cursor comes from the board itself (Forum.cs). The post being shown is read with
                 // its own title and writer instead (ForumHeaders below).
-                if (ik.StartsWith("bbs-", StringComparison.Ordinal) && ik.EndsWith("_2title"))
-                {
-                    // The World's official forum list scrolls under a cursor: one new title
-                    // appearing on its own while the list is up is the row the cursor moved onto (0.9.39 log).
-                    int newTitles = appeared.Count(a => KeyOfText.TryGetValue(a, out var ak) && ak.StartsWith("bbs-", StringComparison.Ordinal) && ak.EndsWith("_2title"));
-                    if (newTitles == 1 && now - _forumListAt < 60000 && now - _forumListAt > 600)
-                    {
-                        string nick = KeyOfText.Where(kv => kv.Value == ik[..^7] + "_1nickname").Select(kv => kv.Key).FirstOrDefault() ?? "";
-                        string row = Clean(d) + (nick.Length > 0 ? ", by " + Clean(nick) : "");
-                        batch.Insert(0, row);
-                    }
-                    if (newTitles > 1 || now - _forumListAt > 60000) _forumListAt = now;
-                    else _forumListAt = Math.Max(_forumListAt, now - 59000);
-                    continue;
-                }
+                if (ik.StartsWith("bbs-", StringComparison.Ordinal) && ik.EndsWith("_2title")) continue;
                 if (ik.StartsWith("bbs-", StringComparison.Ordinal) && ik.EndsWith("_1nickname")) continue;
             }
             // Bits of a button legend drawn on their own (": Show All", a lone button icon).
@@ -612,7 +601,7 @@ internal static class GameText
     private static long _seq;
     private static readonly List<string> ReviewLines = new();
     private static int _reviewAt;
-    private static long _forumListAt;
+    private static (int Board, int Post, int Row, int Rows)? _threadWait, _threadLog; private static long _threadAt;
     private static readonly Dictionary<string, long> _cornerAt = new();
 
     // Puts a cursor position into words: context, name, value, then the help line and the place, in one call so that no
