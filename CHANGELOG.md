@@ -2914,14 +2914,14 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 **Causes found in the code:**
 - `Clean` only removed whole tags. A line caught while typing itself out ends in half a tag ("Hello <colorEFFF"), and that was spoken. Choice windows (Choice.cs) didn't use `Clean` at all.
 - A help line drawn a moment after the cursor moved cut off the item's name, because every first line cut older speech. A line typing itself out in its own colour was taken for a new highlight each time it grew.
-- New Game: the help line was put before the name, and the name came from the dimmed choice (66 66 66), so Normal Game and Cheat Mode were swapped.
+- New Game: the help line was put before the name, and the name came from the choice not under the cursor. That one is grey (666666) and the chosen one black (000000), so Normal Game and Cheat Mode were swapped.
 - The 3D sound is off at every start (on purpose, since 0.3.3). Without it there is no beacon, and the only hint was said once.
 
 **Changed:**
-- **GameText.cs:** half tags are dropped; other "<" and ">" stay. One button press or cursor move cuts older speech once, and what follows from it is queued. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. A dimmed Normal Game or Cheat Mode means the other.
+- **GameText.cs:** half tags are dropped; other "<" and ">" stay. One button press or cursor move cuts older speech once, and what follows from it is queued. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. New Game's mode is named from its help line's key (title_newgame_h004 goes with title_newgame_004), not from colours, and both are said together.
 - **Choice.cs:** choices go through the same cleaning.
 - **Program.cs, Navigator.cs:** the start line says how to switch the 3D sound on, and so does "beacon on" while it is off.
 - **ModConfig.json:** the description lists the controls and where README.txt is.
 - **HackGU.Accessibility.csproj:** version 0.9.68 (it called itself 1.0.0), and the library versions the released DLL uses.
 
-**Tested:** it builds with 0 errors. The main cases above were replayed outside the game against the old and new code: the old code showed each speech fault, the new code didn't. **Not tested in the game.**
+**Tested:** it builds with 0 errors. The main cases above were replayed outside the game against the old and new code: the old code showed each speech fault, the new code didn't. **In the game** (Proton, 2026-12-25): a first version of the New Game fix, which trusted the colours, still read the modes the wrong way round. The key-based one replaced it and is not tested in the game yet, nor are the other changes confirmed there.

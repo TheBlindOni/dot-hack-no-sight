@@ -270,13 +270,16 @@ internal static class GameText
             _chaosName = null;
         }
         // A message box got new text (the help line of the highlighted item): speak it first, cutting older speech.
-        string? box = null;
+        string? box = null; bool boxNamed = false;
         while (BoxText.TryDequeue(out var bt))
         {
             if (BoxLast.TryGetValue(bt.Box, out var prev) && prev == bt.Text) continue;
             BoxLast[bt.Box] = bt.Text;
             Logger.Info("Box", $"0x{bt.Box.ToInt64():X} " + (KeyOfText.TryGetValue(bt.Text, out var bk) ? bk + " = " : "") + Escape(bt.Text));
-            var c = Clean(bt.Text); if (c.Length > 0) box = c;
+            var c = Clean(bt.Text); if (c.Length > 0) { box = c; boxNamed = false; }
+            if (c.Length > 0 && bk != null && bk.StartsWith(ModeKey + "h", StringComparison.Ordinal)
+                && Known.TryGetValue(ModeKey + bk[(ModeKey.Length + 1)..], out var modeName) && modeName.Length > 0)
+            { box = Clean(modeName) + ". " + c; boxNamed = true; Spoken[c] = now; }
         }
         if (box != null) batch.Add(box);
         Choice.Poll();
@@ -290,7 +293,7 @@ internal static class GameText
         }
         string? boxSaid = box;
         // True when this pump's first line is a cursor's: that always cuts off older speech (see the end of Pump).
-        bool cursorMoved = choiceCut;
+        bool cursorMoved = choiceCut || boxNamed;
         // Text drawn this pump, with its colour. A menu's highlighted item is drawn in its own colour:
         // when an item's colour changes, or an item appears, in a colour no other text on screen has,
         // that item is the highlight and is spoken first. Other newly shown text is spoken after it,
@@ -404,6 +407,7 @@ internal static class GameText
                 // Rengeki was read 64 times in 0.9.15) is not a new highlight.
                 if (!fresh && kv.Key == _lastHl) continue;
                 if (KeyOfText.TryGetValue(kv.Key, out var mk0) && mk0.StartsWith("MIDX_MAIN_", StringComparison.Ordinal)) continue;   // said with its help line
+                if (mk0 != null && IsModeName(mk0)) continue;   // so are New Game's modes
                 // A number alone in its own colour (Equipment's level column: "18", "3") is no cursor (0.9.38).
                 if (!HasLetter(Clean(kv.Key)) && !kv.Key.StartsWith("<icon")) continue;
                 // A line typing itself out in its own colour is a new text each time it grows, and each one cut off the
@@ -466,10 +470,6 @@ internal static class GameText
                 string btn = highlight switch { "<iconTRIANGLE>" => "Triangle", "<iconCIRCLE>" => "Circle", "<iconCROSS>" => "Cross", "<iconSQUARE>" => "Square", _ => "" };
                 hc = btn.Length > 0 ? $"{btn} panel{(_triggerSkill.Length > 0 ? ", " + _triggerSkill : ", empty")}" : hc;
             }
-            // New Game's Normal Game / Cheat Mode: the one not chosen is dimmed (66 66 66), so a dimmed one means the other.
-            if (Dim(now2[highlight]) && ModeNames.Contains(hc, StringComparer.OrdinalIgnoreCase))
-                foreach (var t in now2.Keys)
-                    if (!Dim(now2[t]) && Clean(t) is var mode && !mode.Equals(hc, StringComparison.OrdinalIgnoreCase) && ModeNames.Contains(mode, StringComparer.OrdinalIgnoreCase)) { hc = mode; break; }
             // (party jobs get their member's name just before speaking, Screens.JobWithMember)
             // The item's name goes before its help line in the message box; a question goes before its Yes or No.
             int boxAt = box == null || hkey is "MIDX_CMN_YES" or "MIDX_CMN_NO" ? -1 : batch.IndexOf(box);
@@ -481,7 +481,7 @@ internal static class GameText
             Logger.Info("Shown", (KeyOfText.TryGetValue(d, out var k) ? k + " = " : "") + Escape(d) + (now2.TryGetValue(d, out int col) && col != int.MinValue ? $" (colour {col:X6})" : ""));
             // A story conversation starting (a MainScenario line): note who Haseo is talking to (Navigator.NoteTalk).
             if (KeyOfText.TryGetValue(d, out var talkKey) && talkKey.StartsWith("MainScenario", StringComparison.Ordinal)) { try { Navigator.NoteTalk(); } catch { } }
-            if (d == highlight) continue;
+            if (d == highlight || (k != null && IsModeName(k))) continue;
             string clean = Clean(d);
             // A shop's help line follows its cursor: put the item's name in front ("itemName00022" goes with
             // "item_022_1name"), since only the help line changes as the cursor moves.
@@ -870,7 +870,11 @@ internal static class GameText
     private static bool Dim(int c) { int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF; return c != int.MinValue && r < 0xA0 && g < 0xA0 && b < 0xA0 && Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16; }
 
     private static long _lateAt, _cutAt;   // when lines that waited were last read; when screen text last cut older speech
-    private static readonly string[] ModeNames = { "Normal Game", "Cheat Mode" };
+    // New Game's modes: the help line under the cursor "title_newgame_h004" belongs to the item "title_newgame_004".
+    // The colours can't tell: the chosen mode is drawn black (000000) and the other grey (666666), and the highlight
+    // took the grey one, so Normal Game and Cheat Mode were read the wrong way round.
+    private const string ModeKey = "title_newgame_";
+    private static bool IsModeName(string key) => key.Length == ModeKey.Length + 3 && key.StartsWith(ModeKey, StringComparison.Ordinal) && char.IsDigit(key[ModeKey.Length]);
     // Community Forum posts are drawn as loose lines. The post they belong to (its key "bbs-..._3body") gives its
     // title ("_2title") and writer ("_1nickname"), said before the post's first line. Returns true if any
     // line was a forum post: posts are read whole, not paged.
