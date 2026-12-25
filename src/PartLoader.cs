@@ -95,6 +95,7 @@ internal static unsafe class PartLoader
         Pad.Attach(file, h);
         Choice.Install(file, h);
         Menu.Install(file, h);
+        Focus.Install(file, h);
         Mail.Install(file, h);
         Chaos.Install(file, h);
         Shots.Install(file, h);

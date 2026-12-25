@@ -1,6 +1,6 @@
 // .hack//N.S.: reads the game's vertical menus (Save Shop: Save / Load / Talk / Cancel, the Talk Menu:
 // Talk / Trade / Gift, and the other menus built the same way) and the save file list, the moment the
-// cursor moves. These menus draw every item in white, so the colour highlight in GameText can't see them.
+// cursor moves. Read from the menu object itself.
 // From the decompiled vol1 code:
 //   VerticalMenuCtrl (RTTI), also used by GatekeeperCtrl, PlatformFirstMenuCtrl and WarpPointCtrl:
 //     0x579470 SetItems(menu, {text, id}[], count)  vtable slot 38: adds one ColorMenuItem per entry
@@ -131,7 +131,7 @@ internal static unsafe class Menu
             Choice.RecentAt = Environment.TickCount64;
         }
         Logger.Info("Menu", $"menu 0x{(long)menu:X}: {string.Join(" / ", lines)}; cursor {cur}");
-        if (cur >= 0 && cur < lines.Length && lines[cur].Length > 0) Choice.Say.Enqueue((lines[cur], false));
+        if (cur >= 0 && cur < lines.Length && lines[cur].Length > 0) Focus.Post("menu", lines[cur], cur + 1, lines.Length, false);
     }
 
     private static void OnMove(IntPtr menu)
@@ -141,7 +141,7 @@ internal static unsafe class Menu
         lock (Lines) { Lines[(long)menu] = lines; Polled[(long)menu] = (cur, Environment.TickCount64); Shape[(long)menu] = ShapeOf(menu); }
         if (cur >= 0 && cur < lines.Length && lines[cur].Length > 0)
         {
-            Choice.Say.Enqueue((lines[cur], true));
+            Focus.Post("menu", lines[cur], cur + 1, lines.Length, true);
             Logger.Info("Menu", $"cursor {cur}: {lines[cur]}");
         }
     }
@@ -172,7 +172,7 @@ internal static unsafe class Menu
             if (cur == p.Cursor) continue;
             lock (Lines) Polled[kv.Key] = (cur, p.Seen);
             if (cur < 0 || cur >= kv.Value.Length || kv.Value[cur].Length == 0) continue;
-            Choice.Say.Enqueue((kv.Value[cur], true));
+            Focus.Post("menu", kv.Value[cur], cur + 1, kv.Value.Length, true);
             Logger.Info("Menu", $"cursor {cur} (seen by polling): {kv.Value[cur]}");
         }
     }
@@ -198,7 +198,7 @@ internal static unsafe class Menu
             text += Msg(0x5A6 + chapter, $"chapter {chapter}");
         }
         text = text.Trim().TrimEnd(',');
-        Choice.Say.Enqueue((text, true));
+        Focus.Post("menu", text, 0, 0, true);
         lock (Choice.RecentLines) { Choice.RecentLines.Add(Msg(0x5EC, "No Data")); }
         Choice.RecentAt = now;
         Logger.Info("Menu", $"save file under cursor: {text}");

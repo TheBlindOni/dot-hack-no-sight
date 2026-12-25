@@ -39,8 +39,6 @@ internal static unsafe class Choice
     [Function(CallingConventions.Microsoft)] public delegate void MoveFn(IntPtr window);
     private static readonly List<object> Keep = new();
     private static readonly Dictionary<long, string[]> Lines = new();
-    // (text, interrupt) to speak; filled on the game's thread, spoken from the mod's thread.
-    public static readonly ConcurrentQueue<(string Text, bool Cut)> Say = new();
     public static readonly HashSet<string> RecentLines = new();
     public static long RecentAt;
 
@@ -104,7 +102,7 @@ internal static unsafe class Choice
             return;
         }
         bool gameOver = q.Length == 0 && Environment.TickCount64 - GameOverAt < 120000;
-        if (cur >= 0 && cur < lines.Length) Say.Enqueue((gameOver ? $"Game over. Continue? {lines[cur]}" : lines[cur], gameOver));
+        if (cur >= 0 && cur < lines.Length) Focus.Post("choice", gameOver ? $"Game over. Continue? {lines[cur]}" : lines[cur], cur + 1, lines.Length, gameOver);
     }
 
     // Some menus move the cursor without CursorUp/CursorDown (the Chaos Gate area word list did).
@@ -132,7 +130,7 @@ internal static unsafe class Choice
                 if (_lastSaid.TryGetValue(kv.Key, out int said) && said == cur) continue;
                 _lastSaid[kv.Key] = cur;
             }
-            Say.Enqueue((kv.Value[cur], true));
+            Focus.Post("choice", kv.Value[cur], cur + 1, kv.Value.Length, true);
             Logger.Info("Choice", $"cursor {cur} (seen by polling): {kv.Value[cur]}");
         }
     }
@@ -146,6 +144,6 @@ internal static unsafe class Choice
         lock (Lines) { Lines.TryGetValue((long)w, out lines); if (Silent.Contains((long)w)) lines = null; }
         if (lines == null) return;
         int cur = *(int*)(w + 0x2A8);
-        if (cur >= 0 && cur < lines.Length) { Say.Enqueue((lines[cur], true)); Logger.Info("Choice", $"cursor {cur}: {lines[cur]}"); lock (Lines) _lastSaid[(long)w] = cur; }
+        if (cur >= 0 && cur < lines.Length) { Focus.Post("choice", lines[cur], cur + 1, lines.Length, true); Logger.Info("Choice", $"cursor {cur}: {lines[cur]}"); lock (Lines) _lastSaid[(long)w] = cur; }
     }
 }

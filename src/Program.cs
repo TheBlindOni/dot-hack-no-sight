@@ -100,6 +100,7 @@ public class Program : IMod
                     }
                 }
             }
+            Focus.Settle();
             GameText.Pump();
             AudioProbe.Report();
             try { Navigator.Pump(GameInFront()); } catch (Exception e) { Logger.Error("Nav", e.ToString()); }
@@ -110,7 +111,7 @@ public class Program : IMod
             _f9 = f9;
             AudioProbe.Keep3D();
             FlushHeld();
-            Thread.Sleep(250);
+            Focus.Rest(250);   // or until a cursor moves
         }
     }
 

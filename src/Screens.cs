@@ -7,7 +7,7 @@
 //   - the Battle Result (labels Level, Acquired EXP, Current EXP, then the numbers level, gained, current, "/",
 //     next) is read as one line once its counters stop moving, and a level up is called out the moment the level
 //     number goes up;
-//   - the party screen's details of the highlighted member (level, then "EXP:", current, "/", next, HP, SP);
+//   - the party screen's details of the member under the cursor (level, then "EXP:", current, "/", next, HP, SP);
 //   - R2 + Select (keyboard F3): status. HP and SP from the battle HUD (drawn "HP", "SP", then HP and SP of each
 //     party member in order), the last level seen on a result or party screen, and the last Chim count seen.
 using System;
@@ -43,32 +43,6 @@ internal static class Screens
     private static long _resultSeen, _resultStable; private static string _resultKey = ""; private static bool _resultSaid;
     private static int _resultLevel0 = -1; private static string _resultGain = "";
     private static string _partyKey = "";
-    // The party screen draws every member's name in the same colour, so the highlighted one can't be told from
-    // its colour. Its job is drawn in the details, so the member is the one on screen with that job.
-    private static readonly Dictionary<string, string> JobOf = new()
-    {
-        ["Atoli"] = "Harvest Cleric", ["Silabus"] = "Blade Brandier", ["Gaspard"] = "Shadow Warlock", ["Kuhn"] = "Steam Gunner",
-        ["Pi"] = "Tribal Grappler", ["IYOTEN"] = "Blade Brandier", ["Endrance"] = "Blade Brandier", ["Alkaid"] = "Twin Blade",
-        ["Yata"] = "Macabre Dancer", ["Sakubo"] = "Macabre Dancer", ["Piros the 3rd"] = "Edge Punisher", ["Matsu"] = "Edge Punisher",
-        ["Bo"] = "Macabre Dancer", ["Saku"] = "Macabre Dancer"
-    };
-    // A job read alone in the party screen: with the member the cursor is on (GameText.PartyMember).
-    public static string JobWithMember(string t) =>
-        Array.IndexOf(Jobs, t) >= 0 && GameText.PartyMember.Length > 0 && GameText.PartyMember != t
-            ? GameText.PartyMember + ", " + t + (GameText.PartyStatus.Length > 0 ? ", " + GameText.PartyStatus : "") : t;
-
-    // A party list's highlighted job ("Steam Gunner") with the member it belongs to, if just one shown has it.
-    public static string WithMember(string job, List<string> order)
-    {
-        if (Array.IndexOf(Jobs, job) < 0) return job;
-        // The party list draws the members' names, then their jobs, in the same order: pair them by place
-        // (0.9.39: Lord Partizan and Shadow Warlock weren't in the table, so moving read the job alone).
-        var names = order.Where(t => JobOf.ContainsKey(t)).Distinct().ToList();
-        var jobs = order.Where(t => Array.IndexOf(Jobs, t) >= 0).ToList();
-        if (names.Count > 0 && names.Count == jobs.Count && jobs.Count(j => j == job) == 1) return names[jobs.IndexOf(job)] + ", " + job;
-        var who = JobOf.Where(kv => kv.Value == job && order.Contains(kv.Key)).Select(kv => kv.Key).ToList();
-        return who.Count == 1 ? who[0] + ", " + job : job;
-    }
     private static readonly string[] Jobs = { "Harvest Cleric", "Blade Brandier", "Shadow Warlock", "Steam Gunner", "Tribal Grappler", "Twin Blade", "Macabre Dancer", "Edge Punisher", "Flick Reaper", "Adept Rogue", "Lord Partizan" };
 
     // Called each pump with the cleaned draw order; returns lines to speak (queued after the pump's other text)
@@ -116,7 +90,7 @@ internal static class Screens
         }
         else if (_resultSeen != 0 && now - _resultSeen > 3000) _resultSeen = 0;
 
-        // Party screen: highlighted member's details.
+        // Party screen: the details of the member under the cursor. The name and job are read by Focus.Party.
         int ex = order.LastIndexOf("EXP:");
         if (ex > 0 && order.Contains("Confirm button : Join/Leave Cancel button : Return") || (ex > 0 && order.Any(t => t.Contains("Join/Leave"))))
         {
@@ -128,10 +102,8 @@ internal static class Screens
             if (lvl != null && after.Count >= 4)
             {
                 string job = order.LastOrDefault(t => Jobs.Contains(t)) ?? "";
-                var who = JobOf.Where(kv => kv.Value == job && order.Contains(kv.Key)).Select(kv => kv.Key).ToList();
-                string name = who.Count == 1 ? who[0] + ", " : "";
                 if (job.Length > 0) mute.Add(job);
-                string line = $"{name}{job}{(job.Length > 0 ? ", " : "")}level {lvl}, HP {after[2]}, SP {after[3]}, EXP {after[0]} of {after[1]}";
+                string line = $"level {lvl}, HP {after[2]}, SP {after[3]}, EXP {after[0]} of {after[1]}";
                 if (line != _partyKey) { _partyKey = line; say.Add(line); }
             }
         }
