@@ -7,7 +7,7 @@
 //   - the Battle Result (labels Level, Acquired EXP, Current EXP, then the numbers level, gained, current, "/",
 //     next) is read as one line once its counters stop moving, and a level up is called out the moment the level
 //     number goes up;
-//   - the party screen's details of the highlighted member (level, then "EXP:", current, "/", next, HP, SP);
+//   - the party screen's details of the member under the cursor (level, then "EXP:", current, "/", next, HP, SP);
 //   - R2 + Select (keyboard F3): status. HP and SP from the battle HUD (drawn "HP", "SP", then HP and SP of each
 //     party member in order), the last level seen on a result or party screen, and the last Chim count seen.
 using System;
@@ -43,32 +43,6 @@ internal static class Screens
     private static long _resultSeen, _resultStable; private static string _resultKey = ""; private static bool _resultSaid;
     private static int _resultLevel0 = -1; private static string _resultGain = "";
     private static string _partyKey = "";
-    // The party screen draws every member's name in the same colour, so the highlighted one can't be told from
-    // its colour. Its job is drawn in the details, so the member is the one on screen with that job.
-    private static readonly Dictionary<string, string> JobOf = new()
-    {
-        ["Atoli"] = "Harvest Cleric", ["Silabus"] = "Blade Brandier", ["Gaspard"] = "Shadow Warlock", ["Kuhn"] = "Steam Gunner",
-        ["Pi"] = "Tribal Grappler", ["IYOTEN"] = "Blade Brandier", ["Endrance"] = "Blade Brandier", ["Alkaid"] = "Twin Blade",
-        ["Yata"] = "Macabre Dancer", ["Sakubo"] = "Macabre Dancer", ["Piros the 3rd"] = "Edge Punisher", ["Matsu"] = "Edge Punisher",
-        ["Bo"] = "Macabre Dancer", ["Saku"] = "Macabre Dancer"
-    };
-    // A job read alone in the party screen: with the member the cursor is on (GameText.PartyMember).
-    public static string JobWithMember(string t) =>
-        Array.IndexOf(Jobs, t) >= 0 && GameText.PartyMember.Length > 0 && GameText.PartyMember != t
-            ? GameText.PartyMember + ", " + t + (GameText.PartyStatus.Length > 0 ? ", " + GameText.PartyStatus : "") : t;
-
-    // A party list's highlighted job ("Steam Gunner") with the member it belongs to, if just one shown has it.
-    public static string WithMember(string job, List<string> order)
-    {
-        if (Array.IndexOf(Jobs, job) < 0) return job;
-        // The party list draws the members' names, then their jobs, in the same order: pair them by place
-        // (0.9.39: Lord Partizan and Shadow Warlock weren't in the table, so moving read the job alone).
-        var names = order.Where(t => JobOf.ContainsKey(t)).Distinct().ToList();
-        var jobs = order.Where(t => Array.IndexOf(Jobs, t) >= 0).ToList();
-        if (names.Count > 0 && names.Count == jobs.Count && jobs.Count(j => j == job) == 1) return names[jobs.IndexOf(job)] + ", " + job;
-        var who = JobOf.Where(kv => kv.Value == job && order.Contains(kv.Key)).Select(kv => kv.Key).ToList();
-        return who.Count == 1 ? who[0] + ", " + job : job;
-    }
     private static readonly string[] Jobs = { "Harvest Cleric", "Blade Brandier", "Shadow Warlock", "Steam Gunner", "Tribal Grappler", "Twin Blade", "Macabre Dancer", "Edge Punisher", "Flick Reaper", "Adept Rogue", "Lord Partizan" };
 
     // Called each pump with the cleaned draw order; returns lines to speak (queued after the pump's other text)
@@ -103,20 +77,20 @@ internal static class Screens
             {
                 if (_resultSeen == 0 || now - _resultSeen > 3000) { _resultLevel0 = lv; _resultGain = nums[1]; _resultSaid = false; _resultKey = ""; }
                 _resultSeen = now;
-                if (lv > LastLevel && LastLevel >= 0 && lv > _resultLevel0) { say.Add($"Level up! Level {lv}"); _resultLevel0 = lv; }
+                if (lv > LastLevel && LastLevel >= 0 && lv > _resultLevel0) { if (now - Pages.ResultAt > 120000) say.Add($"Level up! Level {lv}"); _resultLevel0 = lv; }
                 LastLevel = lv;
                 string key = string.Join(",", nums);
                 if (key != _resultKey) { _resultKey = key; _resultStable = now; }
                 else if (!_resultSaid && now - _resultStable > 700)
                 {
                     _resultSaid = true;
-                    say.Add($"Level {lv}. Gained {_resultGain} EXP. EXP {nums[2]} of {nums[3]}.");
+                    if (now - Pages.ResultAt > 120000) say.Add($"Level {lv}. Gained {_resultGain} EXP. EXP {nums[2]} of {nums[3]}.");
                 }
             }
         }
         else if (_resultSeen != 0 && now - _resultSeen > 3000) _resultSeen = 0;
 
-        // Party screen: highlighted member's details.
+        // Party screen: the details of the member under the cursor. The name and job are read by Focus.Party.
         int ex = order.LastIndexOf("EXP:");
         if (ex > 0 && order.Contains("Confirm button : Join/Leave Cancel button : Return") || (ex > 0 && order.Any(t => t.Contains("Join/Leave"))))
         {
@@ -128,10 +102,8 @@ internal static class Screens
             if (lvl != null && after.Count >= 4)
             {
                 string job = order.LastOrDefault(t => Jobs.Contains(t)) ?? "";
-                var who = JobOf.Where(kv => kv.Value == job && order.Contains(kv.Key)).Select(kv => kv.Key).ToList();
-                string name = who.Count == 1 ? who[0] + ", " : "";
                 if (job.Length > 0) mute.Add(job);
-                string line = $"{name}{job}{(job.Length > 0 ? ", " : "")}level {lvl}, HP {after[2]}, SP {after[3]}, EXP {after[0]} of {after[1]}";
+                string line = $"level {lvl}, HP {after[2]}, SP {after[3]}, EXP {after[0]} of {after[1]}";
                 if (line != _partyKey) { _partyKey = line; say.Add(line); }
             }
         }
@@ -143,9 +115,12 @@ internal static class Screens
     {
         var parts = new List<string>();
         // Haseo's own HP and SP with their maximums, straight from the game (0.9.59); the HUD's numbers otherwise.
-        if (Combat.HealthLine.Length > 0 && Environment.TickCount64 - Combat.HealthAt < 10000) parts.Add(Combat.HealthLine);
+        var party = Focus.PartyHealth();   // everyone, by name (Volume 1)
+        if (party.Count > 0) parts.AddRange(party);
+        else if (Combat.HealthLine.Length > 0 && Environment.TickCount64 - Combat.HealthAt < 10000) parts.Add(Combat.HealthLine);
         else if (_hud.Count >= 2) parts.Add($"HP {_hud[0]}, SP {_hud[1]}");
-        for (int i = 2, m = 2; i + 1 < _hud.Count; i += 2, m++) parts.Add($"member {m}: HP {_hud[i]}, SP {_hud[i + 1]}");
+        if (party.Count == 0) for (int i = 2, m = 2; i + 1 < _hud.Count; i += 2, m++) parts.Add($"member {m}: HP {_hud[i]}, SP {_hud[i + 1]}");
+        if (Pages.TargetLine() is { Length: > 0 } target) parts.Add(target);
         if (LastLevel >= 0) parts.Add($"level {LastLevel}");
         if (LastChim.Length > 0) parts.Add($"Chim {LastChim}");
         return parts.Count == 0 ? "no status seen yet" : string.Join(". ", parts);

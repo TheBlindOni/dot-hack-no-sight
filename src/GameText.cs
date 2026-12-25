@@ -35,26 +35,15 @@ internal static class GameText
     [Function(CallingConventions.Microsoft)]
     public delegate IntPtr MeasureFn(IntPtr text, IntPtr metrics);
     // The text draw itself, FUN_18013F830(fontState, unknown, text, length or -1). Many screens (the PC desktop,
-    // battle panels) draw without measuring first, so 0.4.x never saw their text. The colour is the low 24 bits
-    // of the font state's first word.
+    // battle panels) draw without measuring first, so 0.4.x never saw their text.
     private static readonly short[] Draw2Pattern = {
         0x4C,0x8B,0xDC,0x55,0x41,0x56,0x49,0x8D,0xAB,0x08,0xFE,0xFF,0xFF,0x48,0x81,0xEC,0xE8,0x02,0x00,0x00,0x48,0x8B,0x05,-1,-1,-1,-1,
         0x48,0x33,0xC4,0x48,0x89,0x85,0xA0,0x01,0x00,0x00,0x48,0x8B,0x05,-1,-1,-1,-1,0x4C,0x8B,0xF1 };
     [Function(CallingConventions.Microsoft)]
     public delegate long Draw2Fn(IntPtr font, IntPtr arg, IntPtr text, int length);
-    private static readonly ConcurrentQueue<(string Text, int Colour)> Drawn = new();
-    private static readonly ConcurrentQueue<(string Text, string State)> DiagDraw = new();
-    // Where short texts are drawn (font state +0x18 x, +0x1C y): for menus whose cursor is a pair of brackets
-    // drawn round the current row's value (Game Options: "[ ON ]" in colour CBFF5A), see BracketRow.
-    private static readonly ConcurrentQueue<(string Text, float X, float Y, int Colour)> Placed = new();
-    private static string _bracketSaid = ""; private static long _bracketAt;
-    private static readonly Dictionary<string, string> _diagLast = new();
-    // The font state pointer: the game sets the text colour in its first 32-bit word (low 24 bits RGB)
-    // before measuring and drawing. Found per part by the code that sets it ("and eax, 0xFFFFFF; xor [reg], eax").
-    private static IntPtr _fontGlobal;
-    private static readonly Dictionary<string, int> LastColour = new();
+    private static readonly ConcurrentQueue<string> Drawn = new();
 
-    // ccMessageBox::SetText(this, text, measureNow). Help lines for the highlighted item go through here.
+    // ccMessageBox::SetText(this, text, measureNow). Help lines for the item under the cursor go through here.
     // 40 53 48 83 EC 40 48 89 51 78 4C 8B D2 48 8B D9 45 84 C0 0F 84
     private static readonly short[] BoxPattern = { 0x40,0x53,0x48,0x83,0xEC,0x40,0x48,0x89,0x51,0x78,0x4C,0x8B,0xD2,0x48,0x8B,0xD9,0x45,0x84,0xC0,0x0F,0x84 };
     [Function(CallingConventions.Microsoft)]
@@ -62,7 +51,7 @@ internal static class GameText
     private static readonly ConcurrentQueue<(IntPtr Box, string Text)> BoxText = new();
 
     // Yes/No question draw (title and Terminal Disc). Stack args 9 and 10 are the Yes and No texts,
-    // arg 11 is a byte: when it is not 0 the Yes text is drawn in the highlight colour (0xBD606 to 0xBD632 in the title).
+    // arg 11 is a byte that says which answer is chosen: 0 Yes, 1 No.
     private static readonly short[] YesNoPattern = {
         0x48,0x8B,0xC4,0x48,0x89,0x58,0x10,0x48,0x89,0x70,0x18,0x55,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x48,0x8D,0xA8,0xD8,0xFE,0xFF,0xFF,
         0x48,0x81,0xEC,0x00,0x02,0x00,0x00,0x0F,0x29,0x70,0xC8,0x44,0x0F,0x29,0x98,0x78,0xFF,0xFF,0xFF,0x48,0x8B,0x05,-1,-1,-1,-1,
@@ -92,7 +81,6 @@ internal static class GameText
     public static void Install(string file, IntPtr moduleBase)
     {
         if (Program.Hooks == null) { Logger.Info("Text", "no hooks library, cannot read text"); return; }
-        FindFontGlobal(file, moduleBase);
         InstallDraw(file, moduleBase);
         InstallBox(file, moduleBase);
         InstallYesNo(file, moduleBase);
@@ -269,51 +257,85 @@ internal static class GameText
             batch.Remove(line); batch.Insert(0, line); Spoken[_chaosName] = now;
             _chaosName = null;
         }
-        // A message box got new text (the help line of the highlighted item): speak it first, cutting older speech.
-        string? box = null;
+        // A message box got new text (the help line of the item under the cursor): speak it first, cutting older speech.
+        string? box = null, boxAgain = null, boxKey = null; bool boxNamed = false;
         while (BoxText.TryDequeue(out var bt))
         {
-            if (BoxLast.TryGetValue(bt.Box, out var prev) && prev == bt.Text) continue;
+            // The same text put there again isn't news, but it still describes an item the cursor has just moved to.
+            if (BoxLast.TryGetValue(bt.Box, out var prev) && prev == bt.Text) { var same = NoLegend(Clean(bt.Text), now); if (same.Length > 0) boxAgain = same; continue; }
+            boxAgain = null; boxKey = null;
             BoxLast[bt.Box] = bt.Text;
             Logger.Info("Box", $"0x{bt.Box.ToInt64():X} " + (KeyOfText.TryGetValue(bt.Text, out var bk) ? bk + " = " : "") + Escape(bt.Text));
-            var c = Clean(bt.Text); if (c.Length > 0) box = c;
+            var c = NoLegend(Clean(bt.Text), now); if (c.Length > 0) { box = c; boxKey = bk; boxNamed = false; }
+            if (c.Length > 0 && bk != null && bk.StartsWith(ModeKey + "h", StringComparison.Ordinal)
+                && Known.TryGetValue(ModeKey + bk[(ModeKey.Length + 1)..], out var modeName) && modeName.Length > 0)
+            { box = Clean(modeName) + ". " + c; boxNamed = true; Spoken[c] = now; }
         }
-        if (box != null) batch.Add(box);
+        if (box != null) { if (!batch.Any(b => b.EndsWith(box, StringComparison.Ordinal))) batch.Add(box); Dialogue.Tell(box, now); }
         Choice.Poll();
         Menu.Poll();
-        // Choice window: the line under the cursor, the moment it moves (spoken first, cutting older speech).
-        while (Choice.Say.TryDequeue(out var ch))
+        // The item under the cursor, from the menu's own object (Focus.cs, Choice.cs, Menu.cs). Put into words below, once
+        // this pump's help line is known. Two moves in one pump: only the newest is said.
+        var (moved, opened) = Focus.Take();
+        if (_waiting != null && now - _waiting.When > 600) _waiting = null;
+        if (moved == null && opened.Count == 0 && _waiting != null) { if (_waiting.Moved) moved = _waiting; else opened.Add(_waiting); }
+        _waiting = null;
+        if (moved != null || opened.Count > 0) _focusAt = now;
+        if (moved != null && moved.Kind != "member") _movedAt = now;   // another member's page is new text, not labels moving past
+        // A wheel menu sets its help before its cursor is ready (0.1 to 0.2 s): the help waits for the item it belongs to.
+        if (moved == null && opened.Count == 0)
         {
-            if (ch.Cut) { batch.Remove(ch.Text); batch.Insert(0, ch.Text); } else if (!batch.Contains(ch.Text)) batch.Add(ch.Text);
+            if (box != null && boxKey != null && (boxKey.StartsWith("MHLP_MAIN_", StringComparison.Ordinal) || boxKey.StartsWith("MHLP_CHAOS_", StringComparison.Ordinal)))
+            {
+                _heldLine = batch.FirstOrDefault(b => b.EndsWith(box, StringComparison.Ordinal)) ?? box; _heldBox = box; _heldAt = now;
+                batch.RemoveAll(b => b.EndsWith(_heldBox, StringComparison.Ordinal)); box = null;
+            }
+            else if (_heldBox != null && now - _heldAt >= 350) { batch.Add(_heldLine); _heldBox = null; }
         }
+        else { if (_heldBox != null && now - _heldAt < 1000) box ??= _heldBox; _heldBox = null; }
+        // The save files' question is set on the help bar a moment after the list opens.
+        if (box == null && moved == null && opened.Find(o => o.AsksFirst) is { } ask && now - ask.When < 500) { opened.Remove(ask); _waiting = ask; }
         string? boxSaid = box;
-        // Text drawn this pump, with its colour. A menu's highlighted item is drawn in its own colour:
-        // when an item's colour changes, or an item appears, in a colour no other text on screen has,
-        // that item is the highlight and is spoken first. Other newly shown text is spoken after it,
-        // except that a moving highlight mutes short labels scrolling into view.
-        string? bracket = null;
+        if (moved is not { Kind: "party" }) box ??= boxAgain;   // the party's one help line, set again at every move
+        // Conversation pages (Dialogue.cs), before anything else that came with them, such as an answer to choose.
+        while (Dialogue.Pages.TryDequeue(out var page)) SayPage(page, now);
+        Pages.Pump(now);
+        while (Pages.Muted.TryDequeue(out var row)) Dialogue.Tell(row, now);
+        // A message over a menu that has just opened: the menu is said when the message is closed.
+        if (Pages.MessageOpen) foreach (var o in opened.Where(o => o.Kind == "menu" && o.Owner != 0).ToList()) { Pages.Hold(o, now); opened.Remove(o); }
+        // Saving and loading messages. Those that go by on their own ("Progress data is being saved.") are said only if they stay.
+        while (Focus.Notices.TryDequeue(out var note))
+        {
+            string text = Clean(note.Text); _passing = null;
+            Dialogue.Tell(text, now); Logger.Info("Notice", (note.Waits ? "" : "passing: ") + text);
+            if (note.Waits) SayNotice(text, now); else { _passing = text; _passingAt = now; }
+        }
+        if (opened.Any(o => o.Kind == "yesno") || now - Focus.NoticeAt > 500) _passing = null;
+        if (_passing != null && now - _passingAt >= 700) { SayNotice(_passing, now); _passing = null; }
+        // True when this pump's first line is a cursor's: that always cuts off older speech (see the end of Pump).
+        bool cursorMoved = moved != null || boxNamed;
+        if (_newPage) { _newPage = false; OnScreen.Clear(); Pending.Clear(); PendingSeq.Clear(); Spoken.Clear(); SpokenShape.Clear(); }
         int count = 0;
-        var now2 = new Dictionary<string, int>();
+        var now2 = new HashSet<string>();
         var appeared = new List<string>();
         var order = new List<string>();
         while (Drawn.TryDequeue(out var d))
         {
             count++;
-            order.Add(Clean(d.Text));
-            now2[d.Text] = d.Colour;
-            bool app = !OnScreen.TryGetValue(d.Text, out long seen) || now - seen > 600;
-            OnScreen[d.Text] = now;
-            if (app && !appeared.Contains(d.Text)) appeared.Add(d.Text);
+            order.Add(Clean(d));
+            now2.Add(d);
+            bool app = !OnScreen.TryGetValue(d, out long seen) || now - seen > 600;
+            OnScreen[d] = now;
+            if (app && !appeared.Contains(d)) appeared.Add(d);
         }
         // Haseo's HP: the first number drawn after the HUD's "HP" label.
         for (int i = 0; i + 1 < order.Count; i++)
             if (order[i] == "HP" && int.TryParse(order[i + 1].Trim(), out int hpv)) { try { Combat.HpSeen(hpv, now); } catch { } break; }
-        try { bracket = BracketRow(now, order); } catch { }
-        // Community Forum: the list's rows are drawn in screen order. The game shows no highlight there, so the
+        // Community Forum: the list's rows are drawn in screen order. The
         // thread list is kept for R2 + Down / R2 + Up instead: "3 of 6. Title, by writer. First post."
         {
             var bases = new List<string>();
-            foreach (var t in now2.Keys)
+            foreach (var t in now2)
                 if (KeyOfText.TryGetValue(t, out var bk) && bk.StartsWith("bbs-", StringComparison.Ordinal))
                 {
                     _bbsDrawnAt = now;
@@ -341,18 +363,6 @@ internal static class GameText
                 }
             }
         }
-        // Rows of colourless lists: their draw state, when it changes, to find which row is the cursor's.
-        while (DiagDraw.TryDequeue(out var dd))
-        {
-            if (!KeyOfText.TryGetValue(dd.Text, out var dk)) continue;
-            bool row = (dk.StartsWith("bbs-", StringComparison.Ordinal) && dk.EndsWith("_2title")) || dk.StartsWith("spcName_", StringComparison.Ordinal)
-                       || dk.StartsWith("pcName_", StringComparison.Ordinal) || (dk.StartsWith("TW", StringComparison.Ordinal) && dk.EndsWith("_1name"));
-            if (!row) continue;
-            if (_diagLast.TryGetValue(dk, out var was) && was == dd.State) continue;
-            _diagLast[dk] = dd.State;
-            Logger.Info("RowDraw", $"{dk} | {dd.State}");
-        }
-        while (DiagDraw.Count > 5000 && DiagDraw.TryDequeue(out _)) { }
         // Greeting card recipients ("To"): the Mail Station's shorts at 0x1E8 to 0x1EE, logged; 0x1EA read as
         // the row under the cursor while the "To" list (keys profile000_1name...) is on screen.
         while (Mail.Greet.TryDequeue(out var gm))
@@ -360,16 +370,19 @@ internal static class GameText
             Logger.Info("MailCursor", $"1E8={gm.A} 1EA={gm.B} 1EC={gm.C} 1EE={gm.D}");
             if (now - _toAt < 3000 && gm.B >= 0 && gm.B < 20 && Known.TryGetValue($"profile{gm.B:000}_1name", out var pn) && pn.Length > 0) batch.Insert(0, Clean(pn));
         }
-        foreach (var t in now2.Keys) if (KeyOfText.TryGetValue(t, out var tk) && tk == "MC_GRT_MSG3") { _toAt = now; break; }
+        foreach (var t in now2) if (KeyOfText.TryGetValue(t, out var tk) && tk == "MC_GRT_MSG3") { _toAt = now; break; }
         // The forum's cursor (Forum.cs): the row's title and writer, from the board drawn on screen.
-        while (Forum.Moved.TryDequeue(out var fm))
+        // A board just opened hasn't drawn its texts yet, so its first title is tried again for a moment.
+        while (Forum.Moved.TryDequeue(out var moved1)) { _threadWait = moved1; _threadAt = now; }
+        if (_threadWait is { } fm && now - _threadAt < 1500)
         {
             string pre = _bbsPrefix;
             string b = pre.Length > 0 ? $"{pre}_{fm.Post + 1:000}" : "";
             string title = b.Length > 0 && Known.TryGetValue(b + "_2title", out var tt) ? Clean(tt) : "";
             string nick = b.Length > 0 && Known.TryGetValue(b + "_1nickname", out var nn) ? Clean(nn) : "";
-            Logger.Info("ForumCursor", $"row {fm.Row + 1} of {fm.Rows}, board {fm.Board}, post {fm.Post}: {b} = {title} / {nick}");
-            if (title.Length > 0) { batch.Insert(0, title + (nick.Length > 0 ? ", by " + nick : "")); _bbsSaid[b] = now; }
+            if (title.Length > 0 || _threadLog != fm) Logger.Info("ForumCursor", $"row {fm.Row + 1} of {fm.Rows}, board {fm.Board}, post {fm.Post}: {b} = {title} / {nick}");
+            _threadLog = fm;
+            if (title.Length > 0) { batch.Insert(0, title + (nick.Length > 0 ? ", by " + nick : "") + (fm.Rows > 1 ? $", {fm.Row + 1} of {fm.Rows}" : "")); _bbsSaid[b] = now; _threadWait = null; cursorMoved = true; }
         }
         var mute = new HashSet<string>();
         List<string> screenSay = new();
@@ -378,7 +391,8 @@ internal static class GameText
         if (order.Count > 0)
         {
             var num = Screens.ValueAfter(order, "Number:");
-            if (num != null)
+            if (Focus.ReadsAmounts) { }   // read from the amount itself (Focus.Amount)
+            else if (num != null)
             {
                 var tot = Screens.ValueAfter(order, "Total:");
                 string q = tot != null ? $"{num}, {tot} GP" : num;
@@ -387,93 +401,43 @@ internal static class GameText
             }
             else if (order.Contains("Please select the amount to buy.") == false && order.Contains("Please select the amount to sell.") == false) _qtyLast = null;
         }
-        var colourUse = new Dictionary<int, int>();
-        foreach (var c in now2.Values) { colourUse.TryGetValue(c, out int u); colourUse[c] = u + 1; }
-        string? highlight = null;
-        if (now2.Count >= 3)
-            foreach (var kv in now2)
-            {
-                if (kv.Value == int.MinValue || colourUse[kv.Value] != 1) continue;
-                bool changed = LastColour.TryGetValue(kv.Key, out int was) && was != kv.Value;
-                bool fresh = appeared.Contains(kv.Key);
-                // The same text only changing colour again (a pulsing speech bubble: "Way to go, Haseo!" after a
-                // Rengeki was read 64 times in 0.9.15) is not a new highlight.
-                if (!fresh && kv.Key == _lastHl) continue;
-                if (KeyOfText.TryGetValue(kv.Key, out var mk0) && mk0.StartsWith("MIDX_MAIN_", StringComparison.Ordinal)) continue;   // said with its help line
-                // A number alone in its own colour (Equipment's level column: "18", "3") is no cursor (0.9.38).
-                if (!HasLetter(Clean(kv.Key)) && !kv.Key.StartsWith("<icon")) continue;
-                if ((changed || fresh) && Clean(kv.Key).Length > 0) { highlight = kv.Key; break; }
-            }
-        // Skill Trigger: the four face-button icons, the chosen panel's white and the rest grey (909090).
-        {
-            var icons = new[] { "<iconTRIANGLE>", "<iconCIRCLE>", "<iconCROSS>", "<iconSQUARE>" };
-            if (icons.All(i => now2.ContainsKey(i)) && icons.Count(i => (now2[i] & 0xFFFFFF) == 0x909090) == 3)
-            {
-                string on = icons.First(i => (now2[i] & 0xFFFFFF) != 0x909090);
-                string btn = on switch { "<iconTRIANGLE>" => "Triangle", "<iconCIRCLE>" => "Circle", "<iconCROSS>" => "Cross", _ => "Square" };
-                if (now - _panelAt > 4000) _panelSaid = "";
-                if (btn != _panelSaid) _panelPending = btn;
-                _panelAt = now;
-            }
-        }
-        // A new highlight: text still waiting from the item before it (an address book entry's lines) is dropped,
-        // so a quick scroll doesn't read the last person's profile after the next name (TheBlindOni: "address seems to
-        // need to catch up to itself").
-        if (highlight != null && highlight != _lastHl) foreach (var k in Pending.Keys.ToList()) if (now - Pending[k] > 150) { Pending.Remove(k); PendingSeq.Remove(k); }
-        if (highlight != null) _lastHl = highlight;
-        foreach (var kv in now2) LastColour[kv.Key] = kv.Value;
-        if (now2.Count > 0) { var set = new HashSet<string>(); foreach (var k in now2.Keys) set.Add(Clean(k)); DrawnNow = set; DrawnAt = now; }
-        if (highlight != null)
-        {
-            Logger.Info("Highlight", (KeyOfText.TryGetValue(highlight, out var hk) ? hk + " = " : "") + Escape(highlight) + $" (colour {now2[highlight]:X6})");
-            string hc = Clean(highlight);
-            // In the Data Manager's Yes/No the answer not chosen is dimmed (65 65 65), so a dimmed No means Yes.
-            if (KeyOfText.TryGetValue(highlight, out var hkey) && (hkey == "MIDX_CMN_NO" || hkey == "MIDX_CMN_YES") && Dim(now2[highlight]))
-            {
-                string other = hkey == "MIDX_CMN_NO" ? "MIDX_CMN_YES" : "MIDX_CMN_NO";
-                hc = hkey == "MIDX_CMN_NO" ? "Yes" : "No";
-                foreach (var t in now2.Keys) if (KeyOfText.TryGetValue(t, out var ok) && ok == other) { hc = Clean(t); break; }
-            }
-            // The Chaos Gate's town menu (To Town / Cancel, in Lumina Cloth with Warp Menu): there the choice not
-            // under the cursor is the one dimmed (76 76 76), so a dimmed To Town or Cancel means the other (0.9.46:
-            // the mod said Cancel while To Town was chosen, TheBlindOni).
-            // Two- or three-way switches where the choice NOT under the cursor is the dimmed one (76 76 76): the
-            // Chaos Gate's To Town / Cancel (0.9.46) and the item menus' Item / Equipment / Material tabs (0.9.58 read
-            // "Equipment" while on Item). A dimmed highlight there means the bright one of its group.
-            string[][] dimGroups = {
-                new[] { "MIDX_CMN_CANCEL", "MIDX_CHAOS_TOWN", "MIDX_CHAOS_SEND" },
-                new[] { "MHLP_CMN_CONSUMPTION_ITEM", "MHLP_CMN_EQUIP_ITEM", "MHLP_MAIN_CUSTOMIZE_MATERIAL_LIST", "MHLP_CMN_IMPORTANT_ITEM", "MHLP_CMN_KEY_ITEM" } };
-            if (KeyOfText.TryGetValue(highlight, out var ckey) && Dim(now2[highlight]))
-            {
-                var grp = dimGroups.FirstOrDefault(g => g.Contains(ckey));
-                if (grp != null)
-                    foreach (var t in now2.Keys)
-                        if (t != highlight && KeyOfText.TryGetValue(t, out var ok2) && grp.Contains(ok2) && ok2 != "MIDX_CHAOS_SEND" && !Dim(now2[t])) { hc = Clean(t); break; }
-            }
-            // Skill Trigger: the four face-button icons, the chosen panel's bright (FFFFFF) and the rest grey
-            // (909090). Read "Triangle panel" and the skill set there (the panel whose name pulses, see TriggerSkill).
-            if (highlight.StartsWith("<icon") && highlight.EndsWith(">") && highlight.IndexOf('<', 1) < 0
-                && now2.Keys.Count(k => k is "<iconTRIANGLE>" or "<iconCIRCLE>" or "<iconCROSS>" or "<iconSQUARE>") >= 4)
-            {
-                string btn = highlight switch { "<iconTRIANGLE>" => "Triangle", "<iconCIRCLE>" => "Circle", "<iconCROSS>" => "Cross", "<iconSQUARE>" => "Square", _ => "" };
-                hc = btn.Length > 0 ? $"{btn} panel{(_triggerSkill.Length > 0 ? ", " + _triggerSkill : ", empty")}" : hc;
-            }
-            // (party jobs get their member's name just before speaking, Screens.JobWithMember)
-            if (!batch.Contains(hc)) batch.Add(hc);
-        }
+        // A move: text still waiting from the item before it (an address book entry's lines) is dropped, so a quick scroll
+        // doesn't read the last person's profile after the next name (TheBlindOni: "address seems to need to catch up").
+        if (moved != null) foreach (var k in Pending.Keys.ToList()) if (now - Pending[k] > 150) { Pending.Remove(k); PendingSeq.Remove(k); }
+        if (now2.Count > 0) { var set = new HashSet<string>(); foreach (var k in now2) set.Add(Clean(k)); DrawnNow = set; DrawnAt = now; }
+        var legends = new List<string>(); var chatter = new List<string>();
         foreach (var d in appeared)
         {
-            Logger.Info("Shown", (KeyOfText.TryGetValue(d, out var k) ? k + " = " : "") + Escape(d) + (now2.TryGetValue(d, out int col) && col != int.MinValue ? $" (colour {col:X6})" : ""));
+            Logger.Info("Shown", (KeyOfText.TryGetValue(d, out var k) ? k + " = " : "") + Escape(d));
             // A story conversation starting (a MainScenario line): note who Haseo is talking to (Navigator.NoteTalk).
             if (KeyOfText.TryGetValue(d, out var talkKey) && talkKey.StartsWith("MainScenario", StringComparison.Ordinal)) { try { Navigator.NoteTalk(); } catch { } }
-            if (d == highlight) continue;
+            if (k != null && (IsModeName(k) || (now - Focus.PartyAt < 1000 && PartyOwn(k)))) continue;   // read with the cursor
             string clean = Clean(d);
+            if (k != null && Focus.Volume1 && Stray(k, opened)) continue;
+            // The title's load screen: its rows and headings, read with the cursor.
+            if (now - Focus.LoadAt < 1500 && (clean == "LV" || SaveRow.IsMatch(clean) || (k != null && (k is "MTITLE_DATALOAD" or "MHLP_SAVE_SHOP_LV" or "MHLP_NODATA"
+                || k.StartsWith("saveload_", StringComparison.Ordinal) || k.StartsWith("MHLP_EVID_", StringComparison.Ordinal) || k.StartsWith("MHLP_VOL_", StringComparison.Ordinal))))) continue;
+            // What passers-by say: after everything else, not over a conversation, and the same line once in a minute.
+            if (k != null && k.StartsWith("PCSpeechBubble", StringComparison.Ordinal))
+            {
+                if (now - _pageAt > 6000 && !(_chatterAt.TryGetValue(clean, out long ca) && now - ca < 60000)) { _chatterAt[clean] = now; chatter.Add(clean); }
+                continue;
+            }
+            // A shopkeeper's words when their menu opens ("Would you like to save your adventure?"): said before the first item.
+            if (k != null && k.StartsWith("NPCDialogue", StringComparison.Ordinal) && opened.Find(o => o.Kind == "menu" && o.Context.Length == 0) is { } shop) { shop.Context = clean; continue; }
+            if (Choice.IsQuestion(clean) || Menu.IsItem(clean)) continue;                   // said with the cursor, or not on screen
+            if (now - Focus.WheelAt < 2000 && Focus.WheelLabels.Contains(clean)) continue;
+            // The save files' rows, read with the cursor, and what the saving message is measured with.
+            if (Menu.SavesShown && (SaveRow.IsMatch(clean) || k is "MHLP_NODATA" || (k != null && k.StartsWith("MHLP_EVID_", StringComparison.Ordinal)))) continue;
+            if (now - Focus.NoticeAt < 3000 && ((k != null && (k.StartsWith("MHLP_SAVE_NOW_", StringComparison.Ordinal) || k.StartsWith("MHLP_EVID_", StringComparison.Ordinal))) || SaveRow.IsMatch(clean)
+                || (Known.TryGetValue("MIDX_CMN_YES", out var yw) && Known.TryGetValue("MIDX_CMN_NO", out var nw) && clean == Clean(yw) + "/" + Clean(nw)))) continue;
+            // The Chaos Gate's panel, read from the panel itself.
+            if (now - Chaos.ActiveAt < 1500 && k != null && (k.StartsWith("WORD_TYPE_", StringComparison.Ordinal) || k.StartsWith("MIDX_STAGE_MISS", StringComparison.Ordinal) || k.StartsWith("MHLP_CHAOS_AREA_INFO_", StringComparison.Ordinal) || k == "MHLP_CMN_LV")) continue;
             // A shop's help line follows its cursor: put the item's name in front ("itemName00022" goes with
             // "item_022_1name"), since only the help line changes as the cursor moves.
             if (KeyOfText.TryGetValue(d, out var ik))
             {
                 string? nm = null;
-                if (ik.StartsWith("itemName", StringComparison.Ordinal)) _itemAt = now;
                 if (ik.StartsWith("itemName", StringComparison.Ordinal) && int.TryParse(ik.AsSpan(8), out int inum)
                     && Known.TryGetValue($"item_{inum:000}_1name", out var iname) && iname.Length > 0) nm = iname;
                 // Equipment and skills the same way: "weapon001_3text" goes with "weapon001_2type" + "weapon001_1name"
@@ -486,27 +450,14 @@ internal static class GameText
                 if (nm != null && ik.EndsWith("_3text", StringComparison.Ordinal) && Known.TryGetValue(ik[..^6] + "_1name", out var bn) && bn.Length > 0)
                 {
                     string cb = Clean(bn);
-                    var rows = now2.Keys.Select(Clean).Where(r => r.Length > cb.Length && r.EndsWith(" " + cb, StringComparison.Ordinal) && !r.Contains(':')).Distinct().ToList();
+                    var rows = now2.Select(Clean).Where(r => r.Length > cb.Length && r.EndsWith(" " + cb, StringComparison.Ordinal) && !r.Contains(':')).Distinct().ToList();
                     if (rows.Count == 1) nm = rows[0];
                 }
-                if (nm != null) clean = Clean(nm) + ". " + clean;
-                // Forum lists: titles and names scroll by as the cursor moves; the post being shown is read with
+                if (nm != null && Dialogue.WasTold(clean, now)) { if (now - _focusAt < 1500) continue; batch.Remove(clean); }   // the help bar's text, already with its item
+                if (nm != null) { clean = Clean(nm) + ". " + clean; if (now - _focusAt < 1500 && !clean.Contains("button")) { batch.Add(clean); continue; } }   // the cursor's help line: no wait
+                // Forum lists: the title under the cursor comes from the board itself (Forum.cs). The post being shown is read with
                 // its own title and writer instead (ForumHeaders below).
-                if (ik.StartsWith("bbs-", StringComparison.Ordinal) && ik.EndsWith("_2title"))
-                {
-                    // The World's official forum list scrolls under a cursor that has no colour: one new title
-                    // appearing on its own while the list is up is the row the cursor moved onto (0.9.39 log).
-                    int newTitles = appeared.Count(a => KeyOfText.TryGetValue(a, out var ak) && ak.StartsWith("bbs-", StringComparison.Ordinal) && ak.EndsWith("_2title"));
-                    if (newTitles == 1 && now - _forumListAt < 60000 && now - _forumListAt > 600)
-                    {
-                        string nick = KeyOfText.Where(kv => kv.Value == ik[..^7] + "_1nickname").Select(kv => kv.Key).FirstOrDefault() ?? "";
-                        string row = Clean(d) + (nick.Length > 0 ? ", by " + Clean(nick) : "");
-                        batch.Insert(0, row);
-                    }
-                    if (newTitles > 1 || now - _forumListAt > 60000) _forumListAt = now;
-                    else _forumListAt = Math.Max(_forumListAt, now - 59000);
-                    continue;
-                }
+                if (ik.StartsWith("bbs-", StringComparison.Ordinal) && ik.EndsWith("_2title")) continue;
                 if (ik.StartsWith("bbs-", StringComparison.Ordinal) && ik.EndsWith("_1nickname")) continue;
             }
             // Bits of a button legend drawn on their own (": Show All", a lone button icon).
@@ -518,7 +469,7 @@ internal static class GameText
                 if (clean.StartsWith("Sender:") || clean.StartsWith("Subject:")) continue;
                 if (now - _mailAt < 60000 && _mailBody.Contains(Norm(clean))) continue;
             }
-            if (highlight != null && clean.Length < 30) continue;        // labels scrolling into a menu
+            if (now - _movedAt < 600 && clean.Length < 30) continue;        // labels scrolling into a menu
             if (boxSaid != null && boxSaid.Contains(clean)) continue;    // already read as part of the message box
             if (now - Choice.RecentAt < 1500 && Choice.RecentLines.Contains(clean)) continue; // read by the choice window
             // Battle shouts don't talk over a question that just opened (Retry?, Continue?).
@@ -542,6 +493,7 @@ internal static class GameText
             }
             if ((clean.StartsWith("(") && d.Contains("<color76E1FF>")) || (d.Contains("@HOME") && KeyOfText.TryGetValue(d, out var hk2) && hk2.StartsWith("MainScenario"))) Navigator.Hint(HintWords(d));
             if (mute.Contains(clean)) continue;                          // read as part of a whole screen (Screens.cs)
+            if (Dialogue.WasTold(clean, now)) continue;                  // a conversation page or the help bar, read as it was set
             // The field HUD's HP and SP labels redraw after every talk or menu: read on request (R2 + Select) instead.
             if (KeyOfText.TryGetValue(d, out var hk) && (hk == "UI00543" || hk == "UI00023")) continue;
             // Every town's name is fetched when one loads (MHLP_CMN_TOWN_NAME_2 "Warring City Lumina Cloth" in Mac Anu);
@@ -558,13 +510,11 @@ internal static class GameText
             // at once, cutting off the one before, and their button legend only when it is new in the last minute.
             if (d.Contains("<icon") && KeyOfText.ContainsKey(d) && clean.Length < 200)
             {
-                string head = clean, legend = "";
-                int dot = clean.IndexOf(". ", StringComparison.Ordinal);
-                if (dot > 0 && clean.IndexOf("button", dot, StringComparison.Ordinal) > 0) { head = clean[..(dot + 1)]; legend = clean[(dot + 2)..]; }
-                if (legend.Length > 0 && (!_legendAt.TryGetValue(legend, out long la) || now - la > 60000)) { _legendAt[legend] = now; head = clean; }
-                // A line that is only a button legend ("Triangle button : Show All") is read once a minute.
-                if (dot < 0 && clean.Contains("button")) { if (_legendAt.TryGetValue(clean, out long lb) && now - lb < 60000) continue; _legendAt[clean] = now; }
-                batch.Insert(0, head); Spoken[clean] = now;
+                string head = NoLegend(clean, now);
+                if (head.Length == 0) continue;
+                Spoken[clean] = now;
+                if (OnlyButtons.IsMatch(head)) { legends.Add(head); continue; }   // which buttons do what: last
+                batch.Insert(0, head);
                 continue;
             }
             if (clean.Length > 0 && !Pending.ContainsKey(clean)) { Pending[clean] = now; PendingSeq[clean] = ++_seq; }
@@ -589,32 +539,28 @@ internal static class GameText
             foreach (var r in Spoken) if (now - r.Value < 10000 && (r.Key.StartsWith(key, StringComparison.Ordinal) || (key.Length >= 15 && r.Key.Contains(key, StringComparison.Ordinal)))) { old = true; break; }
             string shape = DigitShape(key);
             if (!old && shape != key && SpokenShape.TryGetValue(shape, out long st) && now - st < 5000) old = true;
-            if (old) continue;
+            if (old || Dialogue.WasTold(key, now) || Choice.IsQuestion(key) || (now - Focus.WheelAt < 2000 && Focus.WheelLabels.Contains(key))) continue;
             late.Add(key);
         }
         if (count > 0 && now - _lastCountLog > 5000) { _lastCountLog = now; Logger.Info("Draw", $"{count} text draws in the last pump"); }
-        // Yes/No question: read the highlighted answer when it changes.
-        if (now - _yesNoSeen > 500) _yesNoSpoken = -1;
+        // Yes/No question drawn by the title's options: the game passes which answer is chosen. The other questions are
+        // a menu object (Focus.SelectBox).
+        if (now - _yesNoSeen > 500 || now - Focus.SelectBoxAt < 500) _yesNoSpoken = -1;
         else if (_yesNoSel != _yesNoSpoken)
         {
             int sel = _yesNoSel; bool first = _yesNoSpoken == -1; _yesNoSpoken = sel;
-            string y = SafeText(_yesText, "Yes"), n = SafeText(_noText, "No");
             // 0.0.7 took byte 1 as Yes; TheBlindOni found the options confirmation reversed, so byte 1 is No.
-            Logger.Info("YesNo", $"highlight byte {sel}, so {(sel != 0 ? n : y)}");
-            string said = sel != 0 ? n : y;
-            if (first) batch.Add(said); else batch.Insert(0, said);
+            var yn = new FocusLine { Kind = "yesno", Name = SafeText(sel != 0 ? _noText : _yesText, sel != 0 ? "No" : "Yes"), At = sel != 0 ? 2 : 1, Of = 2, Moved = !first };
+            if (first) opened.Add(yn); else { moved = yn; cursorMoved = true; }
         }
         if (count > 0 && now - _lastCountLog > 5000) { _lastCountLog = now; Logger.Info("Draw", $"{count} text draws in the last pump"); }
-        if (bracket != null && !batch.Contains(bracket)) batch.Insert(0, bracket);
-        if (MemberSay != null) { batch.Insert(0, MemberSay); MemberSay = null; }
-        if (_panelPending != null)
-        {
-            string ps = $"{_panelPending} panel";   // its skill is read by the help line that follows
-            batch.Insert(0, ps); _panelSaid = _panelPending; _panelPending = null; Logger.Info("Trigger", ps);
-        }
+        // The cursor's line in one piece: "name, value. help. 2 of 6".
+        // A menu that has just opened cuts off what came before it, but not another part of the same screen.
+        bool openSaid = false;
+        _total = order.LastIndexOf("Total:") is >= 0 and var ti ? Screens.ValueAfter(order.GetRange(ti, order.Count - ti), "Total:") : null;
+        foreach (var o in opened) { var t = Phrase(o, batch, box, now); if (t != null && !batch.Contains(t)) { batch.Add(t); openSaid = true; } }
+        if (moved != null) { var t = Phrase(moved, batch, box, now); cursorMoved = t != null; if (t != null) { batch.Remove(t); batch.Insert(0, t); } }
         if (mail != null) { batch.Remove(mail); batch.Insert(0, mail); }
-        for (int i = 0; i < batch.Count; i++) batch[i] = Screens.JobWithMember(batch[i]);
-        for (int i = 0; i < late.Count; i++) late[i] = Screens.JobWithMember(late[i]);
         // A quest's Summary runs over pages (the "1/2" in its corner) and only the first page is drawn: read the
         // whole summary from the game's own text instead of the drawn page (0.9.58: "Assist me in my research of
         // the Black Sleipnir. 1 of 2" and the rest was never read, TheBlindOni).
@@ -636,9 +582,18 @@ internal static class GameText
             }
         }
         foreach (var t in screenSay) { Logger.Info("Screens", t); if (!batch.Contains(t)) batch.Add(t); }
+        // A cursor's line always cuts older speech. When it only names the item, the next text is that item's help line,
+        // drawn a moment later: it is queued behind the name, which it used to cut off. Any other first line cuts.
+        bool helpOfNamed = !cursorMoved && (openSaid ? now - _openedAt < 700 && Pad.PressedAt <= _openedAt : now - _namedAt < 1500);
+        if (openSaid) _openedAt = now;
+        if (batch.Count > 0) _namedAt = cursorMoved && !boxNamed && batch.Count == 1 ? now : 0;
         for (int i = 0; i < batch.Count; i++)
         {
-            Program.Say(batch[i], i == 0);
+            // Help or a message that comes without a button being pressed waits for what is being said.
+            // A question's first answer waits for the line that asks it; moving to another answer doesn't.
+            bool cutOld = i == 0 && !helpOfNamed && (cursorMoved || openSaid || batch[i] != box || now - Pad.PressedAt < 5000) && (cursorMoved || _pageAt == 0 || _pageAt < Pad.PressedAt || now - _pageAt > 15000);
+            if (cutOld) _cutAt = now;
+            Program.Say(batch[i], cutOld);
             Spoken[batch[i]] = now; SpokenShape[DigitShape(batch[i])] = now;
         }
         late.RemoveAll(t => batch.Contains(t));
@@ -659,10 +614,10 @@ internal static class GameText
         if (late.Count > 8 && !forum && !statPage && (batch.Count > 0 || !prose))
         {
             // A whole list appeared at once (the main menu's Memora titles, a menu's every label, a status page):
-            // not read out. The highlight or help line says where the cursor is; the list waits for R2 + Down.
+            // not read out. The cursor's line says where the cursor is; the list waits for R2 + Down.
             // (TheBlindOni: Triangle in the field read "a random list of nonsense", 0.9.29 queued 60 Memora titles.)
             lock (ReviewLines) { ReviewLines.Clear(); ReviewLines.AddRange(late); _reviewAt = -1; }
-            if (batch.Count == 0) Program.Say(late[0], Pad.PressedAt > _lateAt);
+            if (batch.Count == 0 && now - _focusAt > 1500) Program.Say(late[0], Pad.PressedAt > _lateAt);
             Logger.Info("Text", $"list of {late.Count} lines kept for R2 + Down, {(batch.Count == 0 ? "first read" : "none read")}");
             foreach (var t in late) { Spoken[t] = now; SpokenShape[DigitShape(t)] = now; }
             late.Clear();
@@ -680,11 +635,17 @@ internal static class GameText
         {
             // The first new line cuts off the last one when a button was pressed since: pressing Confirm through
             // a conversation or moving in a menu shouldn't leave old lines reading on (0.9.8 queued them all).
+            // Its amounts are said with their unit, and not between the lines of a conversation.
+            for (int i = 0; i < late.Count; i++) if (late[i].StartsWith("Money:") && late.Contains("GP")) late[i] += " GP";
+            if (late.Any(t => t.StartsWith("Money:") || t.StartsWith("Party's Chim:"))) late.RemoveAll(t => t is "GP" or "Chim" || (now - _pageAt < 3000 && (t.StartsWith("Money:") || t.StartsWith("Party's Chim:"))));
             // The main menu's corner (name, LV, Money, GP, Party's Chim) redraws every time it reopens: once a minute.
             late.RemoveAll(t => (t.StartsWith("Money:") || t.StartsWith("Party's Chim:") || t.StartsWith("LV ") || t is "GP" or "Chim")
                                 && _cornerAt.TryGetValue(t, out long ca) && now - ca < 60000);
             foreach (var t in late) if (t.StartsWith("Money:") || t.StartsWith("Party's Chim:") || t.StartsWith("LV ") || t is "GP" or "Chim") _cornerAt[t] = now;
-            bool cut = Pad.PressedAt > _lateAt && batch.Count == 0;
+            // In Volume 1's main menu the numbers beside "LV" are HP: the status key says everyone's health and the level.
+            if (Focus.Volume1) late.RemoveAll(t => System.Text.RegularExpressions.Regex.IsMatch(t, @"^LV \d+$"));
+            bool cut = Pad.PressedAt > _lateAt && Pad.PressedAt > _cutAt && batch.Count == 0;
+            if (cut && late.Count > 0) _cutAt = now;
             foreach (var t in late) { Program.Say(t, cut); cut = false; Spoken[t] = now; SpokenShape[DigitShape(t)] = now; }
             if (late.Count > 0) _lateAt = now;
             if (late.Count > 0) lock (ReviewLines)
@@ -694,118 +655,140 @@ internal static class GameText
                 _reviewAt = ReviewLines.Count - 1;
             }
         }
+        foreach (var t in legends.Concat(chatter)) { Program.Say(t, false); Spoken[t] = now; }
         if (Spoken.Count > 400) { var keep = new Dictionary<string, long>(); foreach (var kv in Spoken) if (now - kv.Value < 10000) keep[kv.Key] = kv.Value; Spoken.Clear(); foreach (var kv in keep) Spoken[kv.Key] = kv.Value; }
         if (SpokenShape.Count > 400) SpokenShape.Clear();
     }
 
+    // A message of the save screen: an alert, so it cuts off older speech.
+    private static void SayNotice(string text, long now) { Program.Say(text, true); Spoken[text] = now; _cutAt = _lateAt = now; }
+    private static string? _passing, _heldBox; private static string _heldLine = ""; private static long _passingAt, _heldAt;
+    private static readonly Dictionary<string, long> _chatterAt = new();
+    private static readonly System.Text.RegularExpressions.Regex SaveRow = new(@"^(?=.*[\d-])(?:LV )?[\d\-,/: ]+$|^LV [\d-]");
+    private static readonly System.Text.RegularExpressions.Regex OnlyButtons = new(@"^\w+(?: \w+)? button ?:");
     private static readonly Dictionary<string, long> Pending = new(), Spoken = new(), SpokenShape = new(), PendingSeq = new();
     private static long _seq;
     private static readonly List<string> ReviewLines = new();
     private static int _reviewAt;
-    private static long _forumListAt;
+    private static (int Board, int Post, int Row, int Rows)? _threadWait, _threadLog; private static long _threadAt;
     private static readonly Dictionary<string, long> _cornerAt = new();
 
-    // Menus with a bracket cursor: the current row's value is drawn between "[" and "]" in their own colour
-    // (Game Options). The row is the label drawn at the brackets' height furthest left; read as
-    // "label, value" when the row or its value changes.
-    // Using an item in battle: after picking the item, the party's names are drawn with the one to use it on at
-    // full brightness and the others dimmed (alpha 0x66 against 0xFF, 0.9.37 log, Health Drink). Read the
-    // name when it changes, while an item's help line was shown in the last 10 s.
-    private static long _itemAt; private static string _memberSaid = ""; private static long _memberAt;
-    public static string? MemberSay;
-    private static void MemberPick(List<(string Text, float X, float Y, int Colour)> all, long now)
+    // Puts a cursor position into words: context, name, value, then the help line and the place, in one call so that no
+    // part can cut off another. The help line is one of this pump's lines, which is taken out of the batch. Returns null
+    // when there is nothing to say, or not yet (an item known only by its help line, before that line has come).
+    private static FocusLine? _waiting; private static long _focusAt, _movedAt;
+    private static string? Phrase(FocusLine l, List<string> batch, string? box, long now)
     {
-        if (now - _itemAt > 10000) { _memberSaid = ""; return; }
-        var tally = new Dictionary<string, (int Bright, int Dim)>();
-        foreach (var p in all)
+        string Key(string? k) => k != null && Known.TryGetValue(k, out var v) ? Clean(v) : "";
+        // A text that is no key can have been asked for all the same, and then has no words ("Trade", in the talk menu).
+        string Said(string t) => Clean(Known.TryGetValue(t, out var v) && v.Length > 0 ? v : t);
+        string name = l.NameKey != null ? Key(l.NameKey) : Said(l.Name), value = Said(l.Value), help = Said(l.Help), ctx = string.Join(", ", new[] { Key(l.ContextKey), Said(l.Context) }.Where(x => x.Length > 0));
+        if (l.NameKey != null && name.Length == 0) { Logger.Info("Focus", $"no text for {l.NameKey}"); return null; }
+        if (l.AsksFirst && box != null && ctx.Length == 0) { ctx = box; batch.Remove(box); box = null; }
+        if (ctx.Length > 0) { batch.Remove(ctx); if (l.Kind is "choice" or "yesno" or "menu") Dialogue.Tell(ctx, now); }
+        if (l.Kind == "amount" && _total != null) value = _total + " GP";
+        if (help.Length > 0) batch.Remove(help);
+        else if (l.Kind is not ("yesno" or "member" or "target" or "amount" or "word"))
         {
-            if (!KeyOfText.TryGetValue(p.Text, out var k) || !k.StartsWith("spcName_", StringComparison.Ordinal)) continue;
-            uint a = (uint)p.Colour >> 24;
-            tally.TryGetValue(p.Text, out var c);
-            tally[p.Text] = a >= 0xF0 ? (c.Bright + 1, c.Dim) : a < 0xA0 ? (c.Bright, c.Dim + 1) : c;
+            // "Potion. Restores 150 HP." belongs to "Potion"; a message box's new text belongs to what the cursor is on.
+            int at = -1;
+            for (int i = 0; i < batch.Count && at < 0; i++)
+            {
+                int dot = batch[i].IndexOf(". ", StringComparison.Ordinal);
+                string head = dot > 0 ? batch[i][..dot] : "";
+                if (name.Length > 0 && head.Length > 0 && (head == name || head.EndsWith(" " + name, StringComparison.Ordinal) || name.EndsWith(" " + head, StringComparison.Ordinal)))
+                { at = i; if (head.Length > name.Length) name = head; help = batch[i][(dot + 2)..]; }
+                else if (l.NameFromHelp && dot > 0 && box == null) { at = i; help = batch[i]; }
+            }
+            if (at < 0 && box != null) { help = box; at = batch.IndexOf(box); }
+            if (at >= 0) batch.RemoveAt(at);
+            if (box != null && help.EndsWith(box, StringComparison.Ordinal)) batch.Remove(box);
+            if (l.NameFromHelp && help.Length == 0)
+            {
+                if (now - l.When < 500) { _waiting = l; return null; }
+                if (l.LateKey != null) name = Key(l.LateKey);
+                if (name.Length == 0)
+                {
+                Logger.Info("Focus", $"no help line for {l.Kind} {l.At} of {l.Of}"); return null;
+                }
+            }
         }
-        if (tally.Count < 2 || !tally.Values.Any(v => v.Dim > 0)) { if (now - _memberAt > 3000) _memberSaid = ""; return; }
-        var ranked = tally.OrderByDescending(kv => (float)kv.Value.Bright / Math.Max(1, kv.Value.Bright + kv.Value.Dim)).ToList();
-        float r0 = (float)ranked[0].Value.Bright / Math.Max(1, ranked[0].Value.Bright + ranked[0].Value.Dim);
-        float r1 = (float)ranked[1].Value.Bright / Math.Max(1, ranked[1].Value.Bright + ranked[1].Value.Dim);
-        if (r0 < 0.6f || r1 > 0.4f) return;
-        _memberAt = now;
-        string name = Clean(ranked[0].Key);
-        if (name == _memberSaid) return;
-        _memberSaid = name; MemberSay = "on " + name;
-        Logger.Info("Member", $"item for {name} ({string.Join(", ", tally.Select(kv => $"{Clean(kv.Key)} {kv.Value.Bright}/{kv.Value.Dim}"))})");
+        if (name.Length > 0) batch.Remove(name);
+        if (help == name) help = "";
+        string s = string.Join(", ", new[] { name, value }.Where(x => x.Length > 0));
+        if (ctx.Length > 0) s = ctx + (s.Length == 0 ? "" : l.Kind == "target" || !char.IsLetterOrDigit(ctx[^1]) ? " " : ", ") + s;
+        if (help.Length > 0) { s = (s.Length > 0 ? s + ". " : "") + help; Spoken[help] = now; }
+        if (s.Length == 0) return null;
+        if (l.At > 0 && l.Of > 1) s = s.TrimEnd('.') + (help.Length > 0 ? ". " : ", ") + $"{l.At} of {l.Of}";
+        Logger.Info("Focus", $"{l.Kind}{(l.Moved ? "" : " opened")}: {s}");
+        return s;
     }
 
-    // The Skill Trigger's chosen panel: its skill name is drawn white, pulsing (alpha 0x40 to 0xC0), the other
-    // panels grey (909090 at alpha 0x80). 0.9.38 log, Skill Trigger: TW11 (Gale Blade) pulsed on Triangle.
-    private static string _triggerSkill = "", _panelSaid = ""; private static string? _panelPending; private static long _panelAt;
-    private static void TriggerSkill(List<(string Text, float X, float Y, int Colour)> all)
+    // One conversation page: "Speaker: line" in one call. A button pressed since the last page moved the conversation on, so
+    // the old line is cut off. A page that comes by itself (a scene, companions talking) waits for the one before it.
+    private static long _pageAt; private static string? _total;
+    private static void SayPage(Dialogue.Page p, long now)
     {
-        bool grey = all.Any(p => (p.Colour & 0xFFFFFF) == 0x909090 && ((uint)p.Colour >> 24) == 0x80);
-        if (!grey) return;
-        var pulse = all.LastOrDefault(p => (p.Colour & 0xFFFFFF) == 0xFFFFFF && ((uint)p.Colour >> 24) is >= 0x30 and <= 0xE0 and not 0x66 and not 0xCC
-                                            && HasLetter(Clean(p.Text)) && all.Any(q => q.Text == p.Text && (q.Colour & 0xFFFFFF) == 0x909090) == false);
-        _triggerSkill = pulse.Text != null ? Clean(pulse.Text) : "";
+        string Words(string t) => Known.TryGetValue(t, out var v) && v.Length > 0 ? v : LooksLikeKey(t) || t.Contains("Scenario") ? "" : t;
+        string raw = Words(p.Line), line = Clean(raw), who = Clean(Words(p.Speaker));
+        if (line.Length == 0 || !HasLetter(line) && !line.Contains("...")) { Logger.Info("Dialogue", $"no words for {p.Line}"); return; }   // left to the drawn text
+        string said = HasLetter(who) || who.Contains('?') ? $"{who}: {line}" : line;
+        bool cut = Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
+        Logger.Info("Dialogue", $"style {p.Style}{(cut ? "" : " queued")}: {said}");
+        Program.Say(said, cut);
+        _pageAt = _lateAt = now; _pageText = said; if (cut) _cutAt = now;
+        Dialogue.Tell(line, now); if (who.Length > 0) Dialogue.Tell(who, now);
+        lock (ReviewLines) { ReviewLines.Add(said); if (ReviewLines.Count > 60) ReviewLines.RemoveRange(0, ReviewLines.Count - 60); _reviewAt = ReviewLines.Count - 1; }
+        // Haseo's thoughts name where to go next; the game marks the name in the line itself.
+        if (line.StartsWith('(') || raw.Contains("@HOME") && p.Line.StartsWith("MainScenario", StringComparison.Ordinal)) Navigator.Hint(HintWords(raw));
     }
 
-    // Party: the member under the cursor is drawn again, twice, in the details panel beside the list, so it is
-    // the member name drawn most often (0.9.40 log: Atoli at 92,38 and 140,28 besides her list row).
-    // Haseo (spcName_000, the HUD) doesn't count.
-    public static string PartyMember = "", PartyStatus = "";
-    private static void PartyCursor(List<(string Text, float X, float Y, int Colour)> all)
+    // Drawn by windows that are prepared but hidden, or said with a cursor (Volume 1). Heard in play: "Item, Equipment, Ability"
+    // with every talk menu, "Acquired Item" while loading, "Awakening" on opening the Memoir, "LV 271" that was Asta's HP.
+    private static readonly HashSet<string> StrayKeys = new() { "MHLP_CMN_CONSUMPTION_ITEM", "MHLP_CMN_EQUIP_ITEM", "MHLP_CMN_ABILITY", "MHLP_CMN_GET_ITEM", "MHLP_CMN_LV", "MHLP_CMN_SLASH", "MIDX_TALK_FIRST",
+        "MHLP_MAIN_ITEM", "MHLP_MAIN_SKILL", "MHLP_MAIN_EQUIP", "MHLP_MAIN_CUSTOMIZE", "MHLP_MAIN_SKILLTRG", "MHLP_MAIN_STATUS", "MHLP_MAIN_QUEST", "MHLP_MAIN_KAKUSEI", "MHLP_MAIN_TACTICS", "MHLP_MAIN_RECOLLECT", "MHLP_MAIN_PARTY", "MHLP_MAIN_LOGOUT" };
+    private static bool Stray(string k, List<FocusLine> opened) => StrayKeys.Contains(k)
+        || k.StartsWith("MHLP_MAIN_TACTICS_NAME_", StringComparison.Ordinal) || k.StartsWith("MHLP_MAIN_SPABILITY_NAME_", StringComparison.Ordinal)
+        // What a party member said last, still in its window when the talk menu opens.
+        || (k.StartsWith("SPCDialogue", StringComparison.Ordinal) && opened.Any(o => o.Kind == "menu"));
+
+    // A message, prompt or result from Pages.cs. An alert cuts off what the player has already answered, the others wait their turn.
+    private static string _pageText = "";
+    public static void SayEvent(string raw, long now, bool alert)
     {
-        var counts = new Dictionary<string, int>();
-        // The latest frames only (the cursor may have moved during this pump).
-        foreach (var p in all.Skip(all.Count / 2))
-            if (KeyOfText.TryGetValue(p.Text, out var k) && k.StartsWith("spcName_", StringComparison.Ordinal) && k != "spcName_000_A")
-                counts[p.Text] = counts.TryGetValue(p.Text, out var c) ? c + 1 : 1;
-        if (counts.Count < 3) return;
-        var top = counts.OrderByDescending(kv => kv.Value).ToList();
-        if (top[0].Value >= top[1].Value * 2)
-        {
-            PartyMember = Clean(top[0].Key);
-            // Its colour in the list: 76E1FF in the party, 767676 can't come now, white free to invite
-            // (0.9.40 log: Kuhn, Silabus, Gaspard and Piros grey; Pi blue after joining).
-            var cols = all.Where(p => p.Text == top[0].Key).Select(p => p.Colour & 0xFFFFFF).ToList();
-            PartyStatus = cols.Contains(0x76E1FF) ? "in your party" : cols.Contains(0x767676) ? "not available" : "available";
-        }
+        // Rows of a table ("Guard: Cancel button") are kept apart; a sentence that only runs on to the next line isn't.
+        var rows = raw.Replace("\\n", "\n").Split('\n').Select(r => Clean(r).Trim()).Where(r => r.Length > 0).ToList();
+        string text = "";
+        foreach (var r in rows) text += text.Length == 0 ? r : (r.Contains(':') && char.IsUpper(r[0]) && char.IsLetterOrDigit(text[^1]) ? ", " : " ") + r;
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s+", " ");
+        if (!HasLetter(text)) return;
+        // The conversation window passes some of its pages on as messages, with "title: text" where the message has "title. text".
+        static string Bare(string t) => new(t.Where(char.IsLetterOrDigit).ToArray());
+        if (now - _pageAt < 1500 && _pageText.Length > 0 && Bare(_pageText).EndsWith(Bare(text), StringComparison.Ordinal)) return;
+        bool cut = alert && Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
+        Logger.Info("Event", $"{(cut ? "" : "queued ")}{text}");
+        Program.Say(text, cut);
+        Dialogue.Tell(text, now); foreach (var part in text.Split(". ")) Spoken[part] = now;
+        if (alert) { _pageAt = _lateAt = now; _pageText = text; if (cut) _cutAt = now; }
+        lock (ReviewLines) { ReviewLines.Add(text); if (ReviewLines.Count > 60) ReviewLines.RemoveRange(0, ReviewLines.Count - 60); _reviewAt = ReviewLines.Count - 1; }
     }
 
-    private static string? BracketRow(long now, List<string> order)
+    // Takes the buttons off the end of a help line ("Launch Mail Station. Confirm button : Confirm") when they were read less than
+    // a minute ago. A line that is only buttons ("Triangle button : Show All") is then left out whole.
+    private static string NoLegend(string clean, long now)
     {
-        var all = new List<(string Text, float X, float Y, int Colour)>();
-        while (Placed.TryDequeue(out var p)) all.Add(p);
-        try { MemberPick(all, now); } catch { }
-        try { TriggerSkill(all); } catch { }
-        try { PartyCursor(all); } catch { }
-        var idx = new List<int>();
-        for (int i = 0; i < all.Count; i++) if (all[i].Text == "[") idx.Add(i);
-        if (idx.Count == 0) { if (all.Count > 0 && now - _bracketAt > 3000) _bracketSaid = ""; return null; }
-        if (idx.Count >= 2) all = all.GetRange(idx[^2] + 1, all.Count - idx[^2] - 1);
-        var o = all.Last(p => p.Text == "[");
-        // The value: what is drawn between "[" and "]" (draw order).
-        int ob = order.LastIndexOf("[");
-        if (ob < 0) return null;
-        var valParts = new List<string>();
-        for (int i = ob + 1; i < order.Count && order[i] != "]" && valParts.Count < 4; i++) if (order[i].Length > 0) valParts.Add(order[i]);
-        string value = string.Join(" ", valParts);
-        // The row: Game Options' labels are drawn without a position, its values with one. The rows are the
-        // value column's heights, top to bottom; the bracket's row number picks the label of that number
-        // (the labels after the menu's title, in draw order).
-        var placedTexts = new HashSet<string>(all.Select(p => Clean(p.Text)));
-        var ys = all.Where(p => p.Text != "[" && p.Text != "]" && MathF.Abs(p.X - o.X) < 250).Select(p => MathF.Round(p.Y / 4) * 4).Distinct().OrderBy(y => y).ToList();
-        int row = ys.Count == 0 ? -1 : ys.Select((y, i) => (MathF.Abs(y - o.Y), i)).Min().Item2;
-        var labels = order.Where(t => t.Length > 2 && t.Length < 40 && t != "[" && t != "]" && !placedTexts.Contains(t) && !t.EndsWith(".")).Distinct().ToList();
-        string label = row >= 0 && row + 1 < labels.Count ? labels[row + 1] : "";
-        string said = label.Length > 0 ? (value.Length > 0 ? $"{label}, {value}" : label) : value;
-        if (said.Length == 0) return null;
-        _bracketAt = now;
-        if (said == _bracketSaid) return null;
-        bool first = _bracketSaid.Length == 0;
-        _bracketSaid = said;
-        Logger.Info("Bracket", $"row at y {o.Y:0}: {said}{(first ? " (first)" : "")}");
-        return said;
+        bool Fresh(string t) { if (_legendAt.TryGetValue(t, out long at) && now - at < 60000) return false; _legendAt[t] = now; return true; }
+        int dot = clean.IndexOf(". ", StringComparison.Ordinal);
+        if (dot > 0 && clean.IndexOf("button", dot, StringComparison.Ordinal) > 0) return Fresh(clean[(dot + 2)..]) ? clean : clean[..(dot + 1)];
+        return dot < 0 && clean.Contains("button :") && !Fresh(clean) ? "" : clean;
     }
+
+    // Another page of the same screen: what is drawn from now on is read again, also what was on the page before it.
+    private static volatile bool _newPage;
+    public static void NewPage() { Drawn.Clear(); _newPage = true; }
+
+    // The help bar's text (Volume 1), from the function that sets it.
+    public static void HelpBar(IntPtr t) => BoxText.Enqueue(((IntPtr)1, t == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(t) ?? ""));
 
     // Select + Down / Select + Up: the next or previous line of the last page, or of recent screen text.
     private static string? _outlineKey; private static long _outlineAt;
@@ -845,9 +828,13 @@ internal static class GameText
     // Removes markup the game puts in text. The exact codes are still being learned from the log.
     public static string CleanText(string t) => Clean(t);
     private static bool HasLetter(string t) { foreach (char c in t) if (char.IsLetter(c)) return true; return false; }
-    private static bool Dim(int c) { int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF; return c != int.MinValue && r < 0xA0 && g < 0xA0 && b < 0xA0 && Math.Abs(r - g) < 16 && Math.Abs(g - b) < 16; }
 
-    private static long _lateAt;
+
+    private static long _namedAt, _openedAt, _lateAt, _cutAt;   // when lines that waited were last read; when screen text last cut older speech
+    // New Game's modes: the help line under the cursor "title_newgame_h004" belongs to the item "title_newgame_004".
+    private const string ModeKey = "title_newgame_";
+    private static bool PartyOwn(string key) => key.StartsWith("spcName_", StringComparison.Ordinal) || key.StartsWith("jobName_", StringComparison.Ordinal) || key == "MHLP_CMN_EXP_PRINT2";
+    private static bool IsModeName(string key) => key.Length == ModeKey.Length + 3 && key.StartsWith(ModeKey, StringComparison.Ordinal) && char.IsDigit(key[ModeKey.Length]);
     // Community Forum posts are drawn as loose lines. The post they belong to (its key "bbs-..._3body") gives its
     // title ("_2title") and writer ("_1nickname"), said before the post's first line. Returns true if any
     // line was a forum post: posts are read whole, not paged.
@@ -877,7 +864,6 @@ internal static class GameText
         }
         return any;
     }
-    private static string? _lastHl;
     private static string? _qtyLast;
     private static readonly System.Text.RegularExpressions.Regex Coloured = new(@"<color76E1FF>(.*?)<color", System.Text.RegularExpressions.RegexOptions.Singleline);
     private static List<string> HintWords(string d)
@@ -890,38 +876,55 @@ internal static class GameText
     // "SPCDialogue00036", "MHLP_SAVE_SHOP_SLOT1": the game drew a key it has no text for.
     private static readonly System.Text.RegularExpressions.Regex KeyName = new(@"^(?:[A-Z][A-Z0-9]*_[A-Z0-9_]+|[A-Z][A-Za-z]+\d{3,})$");
     private static bool LooksLikeKey(string s) => s.Length > 6 && KeyName.IsMatch(s);
+    // The game's own markup, from its text parser (the same in the title and all volumes; names are case sensitive):
+    // <colorRRGGBB> or 8 digits (ended by the next colour, there is no closing tag), <iconNAME>, <posxN>, <ruby BASE|READING>,
+    // <KON>, <KOFF>, <colbegin>, <colend> and three colour names. Any other "<" or ">" is text and is kept.
+    private const string TagText = @"<(?:color[0-9A-Fa-f]{0,8}|icon([A-Za-z0-9_]{1,12})|posx[0-9]{1,5}|colbegin|colend|KON|KOFF|RED|BLUE|BLACK|/ruby|ruby ([^<>|]*)\|[^<>]*)>";
+    private static readonly System.Text.RegularExpressions.Regex Tag = new(TagText, System.Text.RegularExpressions.RegexOptions.Compiled);
+    private static readonly System.Text.RegularExpressions.Regex TagHere = new(@"\G" + TagText, System.Text.RegularExpressions.RegexOptions.Compiled);
+    // "<<iconETC5>>": a status icon after its own name ("Cure an ally's Sleep<<iconETC5>>"): dropped whole.
+    private static readonly System.Text.RegularExpressions.Regex StatusIcon = new(@"<<icon[A-Za-z0-9_]{1,12}>>?", System.Text.RegularExpressions.RegexOptions.Compiled);
+    // A tag cut off at the end. Typed() no longer makes these; kept as a safety net for other routes.
+    private static readonly System.Text.RegularExpressions.Regex CutTag = new(@"<{1,2}(?:col(?:or?[0-9A-Fa-f]{0,8})?|col(?:b(?:e(?:g(?:in?)?)?)?|e(?:nd?)?)|ico(?:n[A-Za-z0-9_]{0,12})?|pos(?:x[0-9]{0,5})?|rub(?:y(?: [^<>]*)?)?|/ruby?)$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    // What a line typing itself out shows so far. The plain text draw's length counts visible letters: its parser steps
+    // over tags and line breaks without counting them. Read as a byte length, it cut "Hello <colorEFFF83>there" inside
+    // the tag, and the colour code was spoken.
+    private static string Typed(string s, int visible)
+    {
+        int i = 0;
+        while (i < s.Length && visible > 0)
+        {
+            if (s[i] == '<') { var m = TagHere.Match(s, i); if (m.Success) { i += m.Length; continue; } }
+            if (s[i] != '\n' && s[i] != '\r') visible--;
+            i++;
+        }
+        return i >= s.Length ? s : s[..i];
+    }
+
     private static string Clean(string t)
     {
-        var sb = new System.Text.StringBuilder();
-        for (int i = 0; i < t.Length; i++)
+        if (t.Contains('<'))
         {
-            char c = t[i];
-            if (c == '<')
-            {
-                int e = t.IndexOf('>', i);
-                if (e > i)
-                {
-                    string tag = t.Substring(i + 1, e - i - 1);
-                    // "<<iconETC5>>": a status icon after its own name ("Cure an ally's Sleep<<iconETC5>>"): dropped whole.
-                    if (tag.StartsWith("<")) { i = e + 1 < t.Length && t[e + 1] == '>' ? e + 1 : e; continue; }
-                    if (tag.StartsWith("icon", StringComparison.OrdinalIgnoreCase)) sb.Append(' ').Append(IconName(tag.Substring(4))).Append(' ');
-                    i = e; continue;
-                }
-            }
-            if (c < ' ') { sb.Append(' '); continue; }
-            sb.Append(c);
+            t = StatusIcon.Replace(CutTag.Replace(t, ""), "");
+            t = Tag.Replace(t, m => m.Groups[1].Success ? " " + IconName(m.Groups[1].Value) + " " : m.Groups[2].Value);
         }
-        return string.Join(" ", sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        var sb = new System.Text.StringBuilder(t.Length);
+        foreach (char c in t) sb.Append(c < ' ' ? ' ' : c);
+        t = string.Join(" ", sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries));
+        return t.Contains(" button ") ? ButtonStop.Replace(t, " button$1") : t;   // "press Confirm button ."
     }
+    private static readonly System.Text.RegularExpressions.Regex ButtonStop = new(@" button ([.,!?)])");
 
     private static string SafeText(IntPtr p, string fallback)
     {
         try { var t = p == IntPtr.Zero ? null : Marshal.PtrToStringUTF8(p); return string.IsNullOrEmpty(t) ? fallback : Clean(t); } catch { return fallback; }
     }
 
-    private static string IconName(string icon) => icon.ToUpperInvariant() switch
+    private static string IconName(string icon) => PadNames.B(IconWord(icon));
+    private static string IconWord(string icon) => icon.ToUpperInvariant() switch
     {
-        "OK" => "Confirm button", "CANCEL" => "Cancel button", "SQUARE" => "Square button", "TRIANGLE" => "Triangle button",
+        "SELECT" => "Select button", "START" => "Start button", "OK" => "Confirm button", "CANCEL" => "Cancel button", "SQUARE" => "Square button", "TRIANGLE" => "Triangle button", "CIRCLE" => "Circle button", "CROSS" => "Cross button",
         _ => icon + " button"
     };
 
@@ -940,7 +943,7 @@ internal static class GameText
         IHook<MeasureFn>? hook = null;
         MeasureFn detour = (t, m) =>
         {
-            try { if (t != IntPtr.Zero) { var s = Marshal.PtrToStringUTF8(t); if (!string.IsNullOrEmpty(s) && s.Length < 2000) Drawn.Enqueue((s, CurrentColour())); } } catch { }
+            try { if (t != IntPtr.Zero) { var s = Marshal.PtrToStringUTF8(t); if (!string.IsNullOrEmpty(s) && s.Length < 2000) Drawn.Enqueue(s); } } catch { }
             return hook!.OriginalFunction(t, m);
         };
         hook = Program.Hooks!.CreateHook(detour, addr).Activate();
@@ -955,19 +958,10 @@ internal static class GameText
             {
                 if (t != IntPtr.Zero)
                 {
-                    string? s = n > 0 && n < 2000 ? Marshal.PtrToStringUTF8(t, n) : Marshal.PtrToStringUTF8(t);
+                    string? s = Marshal.PtrToStringUTF8(t);
+                    if (n > 0 && s != null) s = Typed(s, n);   // n counts letters on screen, not bytes
                     if (!string.IsNullOrEmpty(s) && s.Length < 2000)
-                        Drawn.Enqueue((s, f == IntPtr.Zero ? int.MinValue : (*(int*)f & 0xFFFFFF)));
-                    if (!string.IsNullOrEmpty(s) && s.Length < 80 && f != IntPtr.Zero && ((long)f & 3) == 0 && Placed.Count < 4000)
-                        Placed.Enqueue((s, *(float*)((byte*)f + 0x18), *(float*)((byte*)f + 0x1C), *(int*)f));   // full ARGB: alpha marks a picked member
-                        // Finding cursors that have no colour (forum lists, party, Skill Trigger): the font state's
-                        // first 48 bytes and the second argument, logged for rows of those screens (see Pump).
-                        if (s.Length < 80 && f != IntPtr.Zero && ((long)f & 3) == 0)
-                        {
-                            var sb = new System.Text.StringBuilder(110);
-                            for (int i = 0; i < 12; i++) sb.Append(((uint*)f)[i].ToString("X8")).Append(' ');
-                            DiagDraw.Enqueue((s, sb.ToString() + "a=" + ((long)a).ToString("X")));
-                        }
+                        Drawn.Enqueue(s);
                 }
             }
             catch { }
@@ -975,45 +969,6 @@ internal static class GameText
         };
         h2 = Program.Hooks!.CreateHook(d2, a2).Activate();
         Keep.Add(d2); Keep.Add(h2);
-    }
-
-    private static unsafe int CurrentColour()
-    {
-        if (_fontGlobal == IntPtr.Zero) return int.MinValue;
-        long ctx = *(long*)_fontGlobal;
-        if (ctx < 0x10000 || (ctx & 7) != 0) return int.MinValue;
-        return *(int*)ctx & 0xFFFFFF; // RGB only: 0.3.2 also used transparency, and fading items then looked like highlights
-    }
-
-    // Finds the global that holds the font state: the most common "mov reg, [rip+x]" shortly before
-    // "and eax, 0xFFFFFF" followed by "xor [reg], eax" (title: 0x787518, vol1: 0xF7D108).
-    private static unsafe void FindFontGlobal(string file, IntPtr moduleBase)
-    {
-        _fontGlobal = IntPtr.Zero;
-        byte* b = (byte*)moduleBase; int pe = *(int*)(b + 0x3C);
-        short numSec = *(short*)(b + pe + 6); int optSize = *(short*)(b + pe + 0x14);
-        byte* sec = b + pe + 0x18 + optSize;
-        var count = new Dictionary<long, int>();
-        for (int si = 0; si < numSec; si++, sec += 40)
-        {
-            if ((*(uint*)(sec + 36) & 0x20000000) == 0) continue;
-            byte* p = b + *(int*)(sec + 12); int n = *(int*)(sec + 8) - 16;
-            for (int i = 120; i < n; i++)
-            {
-                if (p[i] != 0x25 || p[i + 1] != 0xFF || p[i + 2] != 0xFF || p[i + 3] != 0xFF || p[i + 4] != 0x00) continue;
-                int k = i + 5; if (p[k] == 0x41) k++;
-                if (p[k] != 0x31 || p[k + 1] > 0x07) continue;
-                long last = 0;
-                for (int j = i - 120; j < i - 6; j++)
-                    if ((p[j] == 0x48 || p[j] == 0x4C) && p[j + 1] == 0x8B && (p[j + 2] & 0xC7) == 0x05)
-                        last = (long)(p + j + 7) + *(int*)(p + j + 3);
-                if (last != 0) { count.TryGetValue(last, out int c); count[last] = c + 1; }
-            }
-        }
-        long best = 0; int bestN = 0;
-        foreach (var kv in count) if (kv.Value > bestN) { best = kv.Key; bestN = kv.Value; }
-        if (bestN >= 3) { _fontGlobal = (IntPtr)best; Logger.Info("Text", $"font colour state in {file} at offset 0x{best - moduleBase.ToInt64():X} ({bestN} places set it)"); }
-        else Logger.Info("Text", $"font colour state not found in {file}");
     }
 
     private static void InstallBox(string file, IntPtr moduleBase)
@@ -1039,7 +994,8 @@ internal static class GameText
         IHook<YesNoFn>? hook = null;
         YesNoFn detour = (a1, a2, a3, a4, a5, a6, a7, a8, y, n, lit) =>
         {
-            _yesText = y; _noText = n; _yesNoSel = lit; _yesNoSeen = Environment.TickCount64;
+            // Adjust Display draws this box with no answers in it; there is nothing to choose, so nothing to read.
+            if (y != IntPtr.Zero && n != IntPtr.Zero) { _yesText = y; _noText = n; _yesNoSel = lit; _yesNoSeen = Environment.TickCount64; }
             hook!.OriginalFunction(a1, a2, a3, a4, a5, a6, a7, a8, y, n, lit);
         };
         hook = Program.Hooks!.CreateHook(detour, addr).Activate();

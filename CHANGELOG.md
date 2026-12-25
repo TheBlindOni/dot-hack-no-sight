@@ -2906,3 +2906,87 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 
 **Why:** TheBlindOni: "can we make the mods recognize the controller type that is plugged in? So that an Xbox controller won't be given PS5 commands and vice versa."
 **Change:** new PadNames.cs. At start the mod reads the Windows raw input device list: a gamepad with Sony's vendor ID (054C) means PlayStation names, anything else means Xbox names. The mod's own lines and the game's button icons it reads out (the Cross/Circle/Square/Triangle panels, Confirm/Cancel button names) become A, B, X, Y, LB, RB, LT, RT, View and Menu on an Xbox controller. The log says which it picked ("controller: ... names"). README notes it.
+
+## Proposed change: real menu cursors, Volumes 2 to 4, colour codes, speech cutting itself off (2026-12-25, contributed)
+
+**Why (player reports on 0.9.68):** colour codes such as "EFFF" are read aloud; speech keeps interrupting itself; no navigation sounds, and no sign of which keys to use; New Game reads the description instead of the mode's name.
+
+**Causes found in the code:**
+- While a line types itself out, the plain text draw is given the number of visible letters so far, not counting tags. The mod read that many bytes instead, which cut "Hello <colorEFFF83>there" inside the tag, and `Clean` only removed whole tags. `<colorEFFF83>` is a real colour in all four volumes. Choice windows (Choice.cs) didn't use `Clean` at all.
+- A help line drawn a moment after the cursor moved cut off the item's name, because every first line cut older speech. A line typing itself out in its own colour was taken for a new highlight each time it grew.
+- New Game: the help line was put before the name, and the name came from the choice not under the cursor. That one is grey (666666) and the chosen one black (000000), so Normal Game and Cheat Mode were swapped.
+- The 3D sound is off at every start (on purpose, since 0.3.3). Without it there is no beacon, and the only hint was said once.
+
+**Changed:**
+- **GameText.cs:** the typed length is counted as the game counts it, and `Clean` removes exactly the tags the game's parser knows, so any other "<" or ">" is kept and ruby text keeps its word. A help line that follows an item's name is queued behind it. Two cursor moves in one pump say only the newest. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. New Game's mode is named from its help line's key (title_newgame_h004 goes with title_newgame_004), not from colours, and both are said together.
+- **Focus.cs (new): what the cursor is on is read from the game's own menu objects.** Every rule that worked it out from colour, brightness, how often a name is drawn, or where it is drawn has been removed, with the code that read text colours and positions. Each menu's update function is hooked, the cursor, count and row are read from the menu object after it has run, and a line is spoken only when they change, in one call: "name, value. help. 2 of 6". Out of range means silence and a "Focus: not spoken" line in the log.
+  - Title and Terminal Disc: Yes/No box, Options list and pages. Title only: main menu, volume menu, New Game, option values, Control Settings rows.
+  - Volumes 1 to 4: the list window behind 28 screens (items, equipment, shops, trades, quests, books and more), party (name, job and status), main menu and Chaos Gate wheels, Game Options, save and load questions, save files, Skill Trigger, whose items, who an item is used on.
+  - Volumes 1 to 4, not list windows, so each has its own hook: the turning lists (Memora, Arena teams) and plain ones, the Skills screen, Tactics (whose tactics, not only which), and the amount when buying, selling or giving, with the digit being changed.
+  - Volume 1: Equipment, Customize, equipment training and Status say whose page it is when L or R turns to another member. Status is then read whole, also the lines both members share.
+- **Dialogue.cs (new): conversations are read as events, not from the letters being drawn.** The game keeps a conversation as a table of pages (0x18 bytes: speaker, line, style) and tells its message manager which page to show. Those functions are hooked, so each page is one line, "Shino: Welcome back, Haseo.", with no wait for the text to stop growing.
+  - Before, the drawn letters had to stand still for 0.4 s, and anything said in the last 10 seconds was dropped. A line repeated on purpose, a short answer or a speaker's name could be lost.
+  - A button pressed since the last page cuts off the old line. A page that comes by itself waits its turn. A question's first answer waits for the question.
+  - Volume 1: the help bar at the bottom of the menus is read from the function that sets it (0x45AC50), so an item's description comes with the item. Its button list is read once a minute at most.
+- **Forum.cs:** the thread list's cursor is read from the forum itself (state +0xE2, cursor +0xE4, count +0xE6, in all four volumes). It replaces the "one new title" guess and adds "2 of 9".
+- **Layout.cs (new): one table of offsets for each volume.** The volumes come from the same source, but globals moved, and so did fields inside objects, by 0x40 or more. World, TileNav, HitNav, Combat, Mail, Chaos, Objectives and Shots now take every number from this table. It is used only when the DLL's build stamp is the one the numbers were read from; after a game update these readers stay off, with a log line, instead of reading wrong fields. This is meant to bring object names, targets, the beacon, routes, battles, mail, the Chaos Gate, objectives and Avatar shots to Volumes 2 to 4.
+  - The Tarvos shot in Volume 4 now uses the right function (the old pattern matched another one, ccDamageParts).
+  - The Chaos Gate panel function takes one more value in Volume 4, and the objective check two more in Volumes 3 and 4. The hooks hand them on.
+- **Navigator.cs, HitNav.cs:**
+  - A warp clears the old target and the old area's walls. Before, the Chaos Gate picked in town stayed the target, and the beacon led to its town coordinates in the field.
+  - Looking through the kinds no longer drops the target. An objective or a thought of Haseo's doesn't replace one the player picked. A pick ends when the player reaches it and walks 8 m on, or warps.
+- **Program.cs:** the mod's thread wakes as soon as a cursor moves (after 60 ms, so the help line is in the same call) instead of up to 250 ms later.
+- **GameText.cs:** the row logging from Change 76 is gone (it ran on every text drawn), and a Yes/No box drawn without answers (Adjust Display) isn't read as "Yes".
+- **Menu.cs, Choice.cs:** the vertical menus' cursor up and down in Volumes 2 to 4, and choice windows in Volume 2.
+- **PadNames:** Detect and the icon names are connected, as in the released 0.9.68.
+- **Choice.cs:** choices go through the same cleaning.
+- **After the first long play (Volume 1 to the Chaos Gate, Proton, 2026-12-25):**
+  - Questions: menus build their Yes/No windows beforehand and draw them unseen, so "Yes" was said over the main menu. The window's own state (+0x320: 0 opening, 1 open, 2 closing, 3 closed; step function 0x58F020 in Volume 1) now decides, in all four volumes. The question and its first answer are one line: "Invite to the party? Yes, 1 of 2".
+  - Saving: the save shop's message screen (0x617490 in Volume 1) is hooked in all volumes. Its Yes/No is read, its message comes whole from +0x16, and "being saved" messages are said only if they stay for 0.7 s. The rows' level and date are no longer read out while saving. In Volume 1 a file says its level, date, time played and place.
+  - Area Words: the three wheels are read ("First word, Courageous, 1 of 5"), Volumes 1 to 3. The Area Word screen (CGAreaWord, 0x286320 in Volume 1) has its own copy of the code that Random, Bookmark and Warp Record use (0x287570, 0x28A950, 0x28C650), so each is hooked. The Area is described once all three words are chosen, not after one.
+  - Order: a shopkeeper's question before the first item, a wheel menu's help with its item, the party's help once, button lists last. Passers-by never cut off other speech, and each line of theirs is said once a minute.
+- **Program.cs, Navigator.cs:** the start line says how to switch the 3D sound on, and so does "beacon on" while it is off.
+- **ModConfig.json:** the description lists the controls and where README.txt is.
+- **HackGU.Accessibility.csproj:** version 0.9.68 (it called itself 1.0.0), and the library versions the released DLL uses.
+
+**Tested outside the game:** it builds with 0 errors. 47 text checks and 153 menu and conversation checks on stand-in objects pass. Every pattern was checked against all six DLLs, and the table against all four volumes.
+
+**Not tested in the game.** An early version of the New Game fix, which still trusted colours, was tried (Proton, 2026-12-25) and read the modes the wrong way round. A later build was then played in Volume 1 up to the Chaos Gate: New Game, the party, dialogue and saving were read from the real cursors, without errors, and the faults it showed are fixed here. Those last fixes haven't been played, and no part has been tried in Volumes 2 to 4.
+
+**Still read from the text on screen:** pages with no cursor (Status, news, books, results), battle shouts, and messages that don't come from the conversation table. The words are the game's own, but the 0.4 s wait and the 10 second repeat filter still apply to them. Navigation still finds the place in Haseo's thoughts by the tag the script puts round its name.
+
+**Still open:** the help bar and the "whose page" lines in Volumes 2 to 4; Avatar health in Volumes 2 to 4 (the field isn't found, so it stays silent); party state 3 (only logged); the values in the Terminal Disc's options.
+
+### Added in 0.9.76: the deep Volume 1 pass (checked outside the game only)
+
+**Why:** every Volume 1 screen was traced from its button test to a hooked function, and 0.9.74 was played by script in Mac Anu, at the Chaos Gate and in the first field.
+
+**Fixed, seen in play:**
+- A menu item could stay silent for the whole session ("Trade" in the talk menu). The game had asked for the word as if it were a text key and got nothing back, and the mod then used that nothing as the name.
+- First-time lessons were read after the menu they lie on, in pieces and title last. They are read whole and first now, and the menu is said when the lesson is closed.
+- The boxed prompt "Press Select." was silent, which left the player stuck at the map lesson.
+- Quick taps of F3 to F11 were missed: the keys are looked at four times a second.
+- Repeat (R2 + Triangle, F7) gave only the straight direction, which can lead into water. When the way there turns first, it adds the next stretch: "objective, 68 metres, south-east. First east, 12 metres."
+
+**Added, Volume 1 (src/Pages.cs):** system messages, tutorial prompts, items received, battle results for every member with level ups, area results, the target's name and HP in percent, everyone's HP and SP by name in the status, record book pages, equipment details, questions on the PC's desktop.
+**Added, all volumes:** the lists that scroll without a cursor (campaign counts, characters met, PK hunting, arena rankings, guild shop sales, record books 4 and 7), campaign record page 4, and the item when you come back to a menu from a page.
+**Lists, Volume 1:** price, how many you hold, cleared quests, the kind of equipment slot and "empty", the ability slot in Customize, who a skill is used on, the storage page in equipment training, and which side is chosen in storage.
+**Removed:** the "plain lists" hook: its function empties the list, so it never had anything to say. The false "Third word" when Bookmark or Warp Record opens.
+
+### Changed in 0.9.77 to 0.9.79: what playing it showed
+
+Played by script in Volume 1 from a save in Mac Anu: Chaos Gate, words, field, first fight, chest, main menu, Save Shop (nothing saved).
+
+- The first item of a menu wasn't said after a lesson over it: the lesson's window was still taken for open after its memory was used again, and between two lessons in a row the waiting line was dropped.
+- Lessons were read twice, as "Title: text" and "Title. text".
+- "LV 50" and "LV 271" in the main menu were members' HP, not levels. No longer said.
+- Labels of hidden windows aren't read any more: "Item, Equipment, Ability", "Acquired Item" while loading, "Awakening" on opening the Memoir.
+- Quick taps of F3 to F11 work: Proton doesn't report "pressed since the last look", so a small thread looks every 15 ms.
+- A beaten enemy isn't announced with "0 percent".
+- Towns: when every way was marked unreachable, the route became a straight line through the walls until the player left the town. The marks are now forgotten and the way is searched again.
+
+### Added in 0.9.80: the title's load screen (checked outside the game only)
+
+"Continue from a saved game" read headings ("No.", "Level", "Date") and "No Data" instead of the file under the cursor. It is a screen of
+the title's own, not the volumes' save menu. Its page, cursor and files are now read: "File 1, First Cry, level 1, 12/25/26, played 2
+minutes, 1 of 16". The screen that loads a save of the volume before is built the same way and is read too.

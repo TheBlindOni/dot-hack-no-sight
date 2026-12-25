@@ -16,9 +16,10 @@ namespace HackGU.Accessibility;
 
 internal static unsafe class Choice
 {
+    // The two open bytes in the second row are register numbers that Volume 2's build chose differently.
     private static readonly short[] SetupPattern = {
         0x48,0x8B,0xC4,0x55,0x56,0x57,0x41,0x56,0x41,0x57,0x48,0x8D,0x68,0xA1,0x48,0x81,0xEC,0xC0,0x00,0x00,0x00,0x48,0xC7,0x45,0xCF,0xFE,0xFF,0xFF,0xFF,
-        0x48,0x89,0x58,0x20,0x0F,0x29,0x70,0xC8,0x0F,0x29,0x78,0xB8,0x44,0x0F,0x29,0x48,0xA8,0x44,0x0F,0x29,0x58,0x98,0x48,0x8B,0x05,-1,-1,-1,-1,
+        0x48,0x89,0x58,0x20,0x0F,0x29,0x70,0xC8,0x0F,0x29,0x78,0xB8,0x44,0x0F,0x29,-1,0xA8,0x44,0x0F,0x29,-1,0x98,0x48,0x8B,0x05,-1,-1,-1,-1,
         0x48,0x33,0xC4,0x48,0x89,0x45,0xEF,0x4D,0x8B,0xF0,0x48,0x8B,0xFA,0x48,0x8B,0xF1,0x48,0x8B,0x01,0x48,0x8B,0x58,0x70 };
     private static readonly short[] UpPattern = {
         0x48,0x83,0xEC,0x58,0x83,0xA9,0xA8,0x02,0x00,0x00,0x01,0x0F,0x29,0x74,0x24,0x40,0x79,-1,0x48,0x8B,0x91,0xB8,0x01,0x00,0x00,
@@ -36,10 +37,17 @@ internal static unsafe class Choice
     public static long GameOverAt;
     [Function(CallingConventions.Microsoft)] public delegate void SetupFn(IntPtr window, IntPtr choices, IntPtr question);
     [Function(CallingConventions.Microsoft)] public delegate void MoveFn(IntPtr window);
+    // 0x58F020 the window's own step, each frame. +0x320 is 0 while it opens, 1 open, 2 closing and 3 closed. Menus build their
+    // questions beforehand and draw them unseen ("Logging out from The World." with the main menu), so only this tells
+    // a question that is being asked. The same in all four volumes.
+    private static readonly short[] StepPattern = {
+        0x48,0x89,0x5C,0x24,0x08,0x48,0x89,0x74,0x24,0x10,0x57,0x48,0x83,0xEC,0x20,0x8B,0x81,0x20,0x03,0x00,0x00,0x48,0x8B,0xF1,0x85,0xC0,0x74,0x45,0x83,0xF8,0x02 };
+    [Function(CallingConventions.Microsoft)] public delegate long StepFn(IntPtr window);
+    private static bool _steps;
+    private static readonly HashSet<long> Open = new();
+    private static readonly Dictionary<long, string> Questions = new();
     private static readonly List<object> Keep = new();
     private static readonly Dictionary<long, string[]> Lines = new();
-    // (text, interrupt) to speak; filled on the game's thread, spoken from the mod's thread.
-    public static readonly ConcurrentQueue<(string Text, bool Cut)> Say = new();
     public static readonly HashSet<string> RecentLines = new();
     public static long RecentAt;
 
@@ -66,6 +74,15 @@ internal static unsafe class Choice
             SetupFn f = (w, c, q) => { h!.OriginalFunction(w, c, q); try { OnSetup(w, c, q); } catch { } };
             h = Program.Hooks.CreateHook(f, s).Activate(); Keep.Add(f); Keep.Add(h);
         }
+        long step = GameText.FindIn(module, StepPattern);
+        _steps = step != 0; lock (Lines) { Open.Clear(); Questions.Clear(); }
+        Logger.Info("Choice", $"choice window step in {file}: {(step == 0 ? "not found" : $"0x{step - module.ToInt64():X}")}");
+        if (step != 0)
+        {
+            IHook<StepFn>? h = null;
+            StepFn f = w => { long r = h!.OriginalFunction(w); try { OnStep(w); } catch { } return r; };
+            h = Program.Hooks.CreateHook(f, step).Activate(); Keep.Add(f); Keep.Add(h);
+        }
         foreach (var a in new[] { u, d })
         {
             if (a == 0) continue;
@@ -81,7 +98,7 @@ internal static unsafe class Choice
         if (c < 0x10000 || c > 0x7FFFFFFEFFFF) return;
         string text = Marshal.PtrToStringUTF8(choices) ?? "";
         var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        for (int i = 0; i < lines.Length; i++) lines[i] = lines[i].Trim();
+        for (int i = 0; i < lines.Length; i++) lines[i] = GameText.CleanText(lines[i]);
         if (lines.Length == 0) return;
         lock (Lines) { Lines[(long)w] = lines; Polled.Remove((long)w); Silent.Remove((long)w); _lastSaid[(long)w] = *(int*)(w + 0x2A8); lock (RecentLines) { RecentLines.Clear(); foreach (var l in lines) RecentLines.Add(l); } RecentAt = Environment.TickCount64; }
         int cur = *(int*)(w + 0x2A8);
@@ -103,7 +120,39 @@ internal static unsafe class Choice
             return;
         }
         bool gameOver = q.Length == 0 && Environment.TickCount64 - GameOverAt < 120000;
-        if (cur >= 0 && cur < lines.Length) Say.Enqueue((gameOver ? $"Game over. Continue? {lines[cur]}" : lines[cur], gameOver));
+        if (_steps)
+        {
+            lock (Lines) { Questions[(long)w] = gameOver ? "Game over. Continue?" : GameText.CleanText(q); Open.Remove((long)w); }
+            return;   // said by OnStep, once the window opens
+        }
+        if (cur >= 0 && cur < lines.Length) Focus.Post("choice", gameOver ? $"Game over. Continue? {lines[cur]}" : lines[cur], cur + 1, lines.Length, gameOver);
+    }
+
+    // The question and its first answer, in one line, when the window opens.
+    private static void OnStep(IntPtr w)
+    {
+        int state = *(int*)(w + 0x320), cur = *(int*)(w + 0x2A8);
+        string[]? lines; string? q;
+        lock (Lines)
+        {
+            if (state is not (0 or 1)) { Open.Remove((long)w); return; }
+            if (!Lines.TryGetValue((long)w, out lines) || !Open.Add((long)w) || Silent.Contains((long)w)) return;
+            Questions.TryGetValue((long)w, out q);
+            _lastSaid[(long)w] = cur; Polled[(long)w] = (cur, Environment.TickCount64);
+        }
+        lock (RecentLines) { RecentLines.Clear(); foreach (var l in lines) RecentLines.Add(l); }
+        RecentAt = Environment.TickCount64;
+        if (cur < 0 || cur >= lines.Length) return;
+        Logger.Info("Choice", $"asked: {q} {lines[cur]}");
+        Focus.Post(new FocusLine { Kind = "choice", Owner = (long)w, Context = q ?? "", Name = lines[cur], At = cur + 1, Of = lines.Length });
+    }
+
+    // Drawn text that is a choice window's question: it is said with its answer, or the window is hidden.
+    public static bool IsQuestion(string drawn)
+    {
+        if (!_steps || drawn.Length < 4) return false;
+        lock (Lines) foreach (var q in Questions.Values) if (q == drawn || (drawn.Length >= 10 && q.StartsWith(drawn, StringComparison.Ordinal))) return true;
+        return false;
     }
 
     // Some menus move the cursor without CursorUp/CursorDown (the Chaos Gate area word list did).
@@ -127,11 +176,11 @@ internal static unsafe class Choice
             if (first || cur < 0 || cur >= kv.Value.Length) continue;
             lock (Lines)
             {
-                if (Silent.Contains(kv.Key)) continue;
+                if (Silent.Contains(kv.Key) || (_steps && !Open.Contains(kv.Key))) continue;
                 if (_lastSaid.TryGetValue(kv.Key, out int said) && said == cur) continue;
                 _lastSaid[kv.Key] = cur;
             }
-            Say.Enqueue((kv.Value[cur], true));
+            Focus.Post("choice", kv.Value[cur], cur + 1, kv.Value.Length, true);
             Logger.Info("Choice", $"cursor {cur} (seen by polling): {kv.Value[cur]}");
         }
     }
@@ -142,9 +191,9 @@ internal static unsafe class Choice
     private static void OnMove(IntPtr w)
     {
         string[]? lines;
-        lock (Lines) { Lines.TryGetValue((long)w, out lines); if (Silent.Contains((long)w)) lines = null; }
+        lock (Lines) { Lines.TryGetValue((long)w, out lines); if (Silent.Contains((long)w) || (_steps && !Open.Contains((long)w))) lines = null; }
         if (lines == null) return;
         int cur = *(int*)(w + 0x2A8);
-        if (cur >= 0 && cur < lines.Length) { Say.Enqueue((lines[cur], true)); Logger.Info("Choice", $"cursor {cur}: {lines[cur]}"); lock (Lines) _lastSaid[(long)w] = cur; }
+        if (cur >= 0 && cur < lines.Length) { Focus.Post("choice", lines[cur], cur + 1, lines.Length, true); Logger.Info("Choice", $"cursor {cur}: {lines[cur]}"); lock (Lines) _lastSaid[(long)w] = cur; }
     }
 }

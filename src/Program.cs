@@ -36,6 +36,7 @@ public class Program : IMod
         Logger.Start(log, true);
         Logger.Info("Mod", $"{modConfig.ModName} {modConfig.ModVersion} starting in {Environment.ProcessPath}");
         Speech.Start(ModDirectory);
+        PadNames.Detect();   // before the first line that names a button
         // Steam copies only (0.9.66): a pirated copy gets one spoken line and nothing else.
         if (!Genuine.Check(out string gwhy))
         {
@@ -56,7 +57,8 @@ public class Program : IMod
         var v = typeof(Program).Assembly.GetName().Version;
         string ver = v == null ? modConfig.ModVersion : $"{v.Major}.{v.Minor}.{v.Build}";
         Logger.Info("Mod", $"build {ver}");
-        Say($"dot hack No Sight {ver} loaded. Mod sounds provided by Amethyst.");
+        // The 3D audio is never started at launch, and without it there is no beacon and no other mod sound: say how.
+        Say($"dot hack No Sight {ver} loaded. Mod sounds provided by Amethyst. " + PadNames.B("For the beacon and 3D sound, hold R2 and press Start."));
         _run = true;
         _watch = new Thread(WatchModules) { IsBackground = true, Name = "NoSight module watch" };
         _watch.Start();
@@ -98,6 +100,7 @@ public class Program : IMod
                     }
                 }
             }
+            Focus.Settle();
             GameText.Pump();
             AudioProbe.Report();
             try { Navigator.Pump(GameInFront()); } catch (Exception e) { Logger.Error("Nav", e.ToString()); }
@@ -108,7 +111,7 @@ public class Program : IMod
             _f9 = f9;
             AudioProbe.Keep3D();
             FlushHeld();
-            Thread.Sleep(250);
+            Focus.Rest(250);   // or until a cursor moves
         }
     }
 

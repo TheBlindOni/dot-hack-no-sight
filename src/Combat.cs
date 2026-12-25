@@ -27,6 +27,9 @@ internal static unsafe class Combat
 {
     private static readonly short[] SetStatePattern = {
         0x40,0x57,0x41,0x56,0x48,0x83,0xEC,0x48,0x44,0x8B,0x41,0x7C,0x44,0x8B,0xF2,0x48,0x8B,0xF9,0x44,0x3B,0xC2,0x0F,0x84 };
+    // The same function in Volume 2, and in Volumes 3 and 4: the compiler ordered its start differently.
+    private static readonly short[] SetStatePattern2 = { 0x40,0x57,0x41,0x56,0x48,0x83,0xEC,0x48,0x48,0x8B,0x05,-1,-1,-1,-1,0x48,0x33,0xC4,0x48,0x89,0x44,0x24,0x30 };
+    private static readonly short[] SetStatePattern34 = { 0x40,0x56,0x41,0x56,0x48,0x83,0xEC,0x48,0x48,0x8B,0x05,-1,-1,-1,-1,0x48,0x33,0xC4,0x48,0x89,0x44,0x24,0x30 };
     [Function(CallingConventions.Microsoft)] public delegate void SetStateFn(IntPtr marker, int state);
     private static readonly List<object> Keep = new();
     private static int _rengekiPending, _stateLogs;
@@ -37,7 +40,7 @@ internal static unsafe class Combat
     public static void Install(string file, IntPtr module)
     {
         if (Program.Hooks == null) return;
-        long p = GameText.FindIn(module, SetStatePattern);
+        long p = GameText.FindIn(module, Layout.Now.Volume switch { 1 => SetStatePattern, 2 => SetStatePattern2, _ => SetStatePattern34 });
         Logger.Info("Combat", $"Rengeki marker in {file}: {(p == 0 ? "not found" : $"0x{p - module.ToInt64():X}")}");
         if (p != 0)
         {
@@ -45,7 +48,7 @@ internal static unsafe class Combat
             SetStateFn f = (m, s) =>
             {
                 int was = -1;
-                try { was = *(int*)(m + 0x7C); } catch { }
+                try { was = *(int*)(m + Layout.Now.Marker); } catch { }
                 h!.OriginalFunction(m, s);
                 if (s == 1 && was != 1) Interlocked.Exchange(ref _rengekiPending, 1);
                 if (s != was && _stateLogs++ < 60) Logger.Info("Combat", $"Rengeki marker state {was} to {s}");
@@ -57,7 +60,7 @@ internal static unsafe class Combat
     public static void SetState(long stateGlobal)
     {
         _stateG = stateGlobal;
-        _module = stateGlobal == 0 ? 0 : stateGlobal - 0xF82CA0;
+        _module = stateGlobal == 0 ? 0 : stateGlobal - Layout.Now.State;
         InBattle = false;
     }
 
@@ -73,12 +76,12 @@ internal static unsafe class Combat
         x = y = z = 0; st = -1;
         if (_module == 0) return false;
         long hud = 0, cur = 0, vt = 0;
-        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(_module + 0xF82E40), &hud, (IntPtr)8, out _) || hud < 0x10000) return false;
-        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(hud + 0x2B18), &cur, (IntPtr)8, out _) || cur < 0x10000) return false;
-        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)cur, &vt, (IntPtr)8, out _) || vt != _module + 0x8A4478) return false;
+        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(_module + Layout.Now.Hud), &hud, (IntPtr)8, out _) || hud < 0x10000) return false;
+        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(hud + Layout.Now.HudCursor), &cur, (IntPtr)8, out _) || cur < 0x10000) return false;
+        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)cur, &vt, (IntPtr)8, out _) || vt != _module + Layout.Now.CursorClass) return false;
         int state = 0; float* p = stackalloc float[3];
         if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(cur + 8), &state, (IntPtr)4, out _)) return false;
-        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(cur + 0x90), p, (IntPtr)12, out _)) return false; // the target itself, not the eased drawing position
+        if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(cur + Layout.Now.CursorAt), p, (IntPtr)12, out _)) return false; // the target itself, not the eased drawing position
         st = state; x = p[0]; y = p[1]; z = p[2];
         if (state == 3 || !float.IsFinite(x) || !float.IsFinite(y) || !float.IsFinite(z) || (x == 0 && y == 0 && z == 0)) return false;
         return true;
@@ -219,9 +222,9 @@ internal static unsafe class Combat
     {
         long a = (long)player.Address;
         if (a == 0) return;
-        if (player.Class.StartsWith("Avatar")) { long st = 0; if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(a + 0x2A0), &st, (IntPtr)8, out _) || st < 0x10000) return; a = st; }
+        if (player.Class.StartsWith("Avatar")) { if (Layout.Now.AvatarStats == 0) return; long st = 0; if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(a + Layout.Now.AvatarStats), &st, (IntPtr)8, out _) || st < 0x10000) return; a = st; }
         var buf = new byte[0x14];
-        fixed (byte* b = buf) if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(a + 0x1E4), b, (IntPtr)buf.Length, out _)) return;
+        fixed (byte* b = buf) if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(a + Layout.Now.Hp), b, (IntPtr)buf.Length, out _)) return;
         int cur = BitConverter.ToInt16(buf, 0), sp = BitConverter.ToInt16(buf, 2), max = BitConverter.ToInt32(buf, 0xC), spMax = BitConverter.ToInt16(buf, 0x10);
         if (max < 20 || max > 99999 || cur < 0 || cur > max) return;
         _healthAt = now;

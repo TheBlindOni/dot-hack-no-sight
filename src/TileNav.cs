@@ -35,10 +35,10 @@ internal static unsafe class TileNav
         if (p == 0) { Logger.Info("Tiles", $"area map not found in {file}"); return; }
         long g = p + 7 + *(int*)(p + 3);
         long m = module.ToInt64();
-        if (g - m != 0xF82CA0) { Logger.Info("Tiles", $"area map globals look different in {file} (0x{g - m:X}), not used"); return; }
-        _stateG = g; _mapG = m + 0xF84C10;
-        HitNav.SetDungeonGlobal(m + 0xF84418);
-        HitNav.SetListGlobals(m + 0xF7DE98, m + 0xF7DE90);
+        if (g - m != Layout.Now.State) { Logger.Info("Tiles", $"area map globals look different in {file} (0x{g - m:X}), not used"); return; }
+        _stateG = g; _mapG = m + Layout.Now.Holder;
+        HitNav.SetDungeonGlobal(m + Layout.Now.Dungeon);
+        HitNav.SetListGlobals(m + Layout.Now.HitHead, m + Layout.Now.HitTail);
         Combat.SetState(g); Trails.SetState(g);
         Logger.Info("Tiles", $"area map in {file}: state 0x{_stateG - m:X}, map holder 0x{_mapG - m:X}");
     }
@@ -57,14 +57,14 @@ internal static unsafe class TileNav
         floor = 0; map = 0; why = "";
         if (_mapG == 0) { why = "no area map"; return false; }
         long holder, state, mp = 0; short fl;
-        bool ok = Read(_mapG, &holder, 8) && Read(holder + 0xC48, &mp, 8);
+        bool ok = Read(_mapG, &holder, 8) && Read(holder + Layout.Now.Map, &mp, 8);
         map = mp;
         if (!ok || map < 0x10000) { why = "not in a field or dungeon"; return false; }
         if (!Read(_stateG, &state, 8) || !Read(state + 0x12, &fl, 2)) { why = "floor unknown"; return false; }
         floor = fl < 0 || fl >= F ? 0 : fl; CurrentFloor = floor;
-        fixed (short* t = Types) if (!Read(map + 0x2B0, t, N * N * F * 2)) { why = "map unreadable"; return false; }
-        fixed (byte* r = Turns) Read(map + 0x4130, r, N * N * F);
-        fixed (short* r = Rooms) Read(map + 0x4A630, r, N * N * F * 2);
+        fixed (short* t = Types) if (!Read(map + Layout.Now.Types, t, N * N * F * 2)) { why = "map unreadable"; return false; }
+        fixed (byte* r = Turns) Read(map + Layout.Now.Turns, r, N * N * F);
+        fixed (short* r = Rooms) Read(map + Layout.Now.Rooms, r, N * N * F * 2);
         if (map != _closedMap) { Closed.Clear(); Hard.Clear(); Times.Clear(); _closedMap = map; }
         try { HitNav.DungeonLoaded(map ^ ((long)floor << 56)); } catch { }
         if (map != _dumpedMap) { _dumpedMap = map; _dumpedFloor = floor; for (int d = 0; d < F; d++) Dump(d); }
@@ -217,17 +217,17 @@ internal static unsafe class TileNav
     {
         why = "not in a field or dungeon";
         long holder = 0, fld = 0, g = 0, br = 0;
-        if (_mapG == 0 || !Read(_mapG, &holder, 8) || !Read(holder + 0xC30, &fld, 8) || fld < 0x10000) return false;
-        if (!Read(fld + 0xD50, &g, 8) || g < 0x10000) { why = "field ground map unreadable"; return false; }
+        if (_mapG == 0 || !Read(_mapG, &holder, 8) || !Read(holder + Layout.Now.Field, &fld, 8) || fld < 0x10000) return false;
+        if (!Read(fld + Layout.Now.Ground, &g, 8) || g < 0x10000) { why = "field ground map unreadable"; return false; }
         fixed (byte* p = FieldGround) if (!Read(g, p, N * N * 3)) { why = "field ground map unreadable"; return false; }
         Array.Clear(FieldBridge);
-        if (Read(fld + 0xD58, &br, 8) && br >= 0x10000) fixed (byte* p = FieldBridge) if (!Read(br, p, N * N * 3)) Array.Clear(FieldBridge);
-        fixed (byte* p = FieldZone) Read(fld + 0x298E8, p, N * N);
+        if (Read(fld + Layout.Now.Bridges, &br, 8) && br >= 0x10000) fixed (byte* p = FieldBridge) if (!Read(br, p, N * N * 3)) Array.Clear(FieldBridge);
+        fixed (byte* p = FieldZone) Read(fld + Layout.Now.Zone, p, N * N);
         if (fld != _closedMap) { Closed.Clear(); Hard.Clear(); Times.Clear(); _closedMap = fld; }
+        try { HitNav.FieldLoaded(fld); } catch { }   // does nothing when this field is already read
         if (fld != _fieldDumped)
         {
             _fieldDumped = fld;
-            try { HitNav.FieldLoaded(fld); } catch { }
             int count = 0, bridges = 0; var sb = new System.Text.StringBuilder();
             for (int y = N - 1; y >= 0; y--)
             {
@@ -276,12 +276,12 @@ internal static unsafe class TileNav
             long holder = 0, mp = 0, fld = 0, g = 0;
             if (_mapG != 0 && Read(_mapG, &holder, 8))
             {
-                if (Read(holder + 0xC48, &mp, 8) && mp >= 0x10000)
+                if (Read(holder + Layout.Now.Map, &mp, 8) && mp >= 0x10000)
                 {
                     var b = new byte[N * N * F * 2];
-                    fixed (byte* p = b) if (Read(mp + 0x2B0, p, b.Length)) t = Fnv(b);
+                    fixed (byte* p = b) if (Read(mp + Layout.Now.Types, p, b.Length)) t = Fnv(b);
                 }
-                else if (Read(holder + 0xC30, &fld, 8) && fld >= 0x10000 && Read(fld + 0xD50, &g, 8) && g >= 0x10000)
+                else if (Read(holder + Layout.Now.Field, &fld, 8) && fld >= 0x10000 && Read(fld + Layout.Now.Ground, &g, 8) && g >= 0x10000)
                 {
                     var b = new byte[N * N * 3];
                     fixed (byte* p = b) if (Read(g, p, b.Length)) t = Fnv(b);
