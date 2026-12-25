@@ -258,18 +258,20 @@ internal static class GameText
             _chaosName = null;
         }
         // A message box got new text (the help line of the item under the cursor): speak it first, cutting older speech.
-        string? box = null; bool boxNamed = false;
+        string? box = null, boxAgain = null; bool boxNamed = false;
         while (BoxText.TryDequeue(out var bt))
         {
-            if (BoxLast.TryGetValue(bt.Box, out var prev) && prev == bt.Text) continue;
+            // The same text put there again isn't news, but it still describes an item the cursor has just moved to.
+            if (BoxLast.TryGetValue(bt.Box, out var prev) && prev == bt.Text) { var same = NoLegend(Clean(bt.Text), now); if (same.Length > 0) boxAgain = same; continue; }
+            boxAgain = null;
             BoxLast[bt.Box] = bt.Text;
             Logger.Info("Box", $"0x{bt.Box.ToInt64():X} " + (KeyOfText.TryGetValue(bt.Text, out var bk) ? bk + " = " : "") + Escape(bt.Text));
-            var c = Clean(bt.Text); if (c.Length > 0) { box = c; boxNamed = false; }
+            var c = NoLegend(Clean(bt.Text), now); if (c.Length > 0) { box = c; boxNamed = false; }
             if (c.Length > 0 && bk != null && bk.StartsWith(ModeKey + "h", StringComparison.Ordinal)
                 && Known.TryGetValue(ModeKey + bk[(ModeKey.Length + 1)..], out var modeName) && modeName.Length > 0)
             { box = Clean(modeName) + ". " + c; boxNamed = true; Spoken[c] = now; }
         }
-        if (box != null) batch.Add(box);
+        if (box != null) { if (!batch.Any(b => b.EndsWith(box, StringComparison.Ordinal))) batch.Add(box); Dialogue.Tell(box, now); }
         Choice.Poll();
         Menu.Poll();
         // The item under the cursor, from the menu's own object (Focus.cs, Choice.cs, Menu.cs). Put into words below, once
@@ -281,6 +283,9 @@ internal static class GameText
         if (moved != null || opened.Count > 0) _focusAt = now;
         if (moved != null) _movedAt = now;
         string? boxSaid = box;
+        box ??= boxAgain;
+        // Conversation pages (Dialogue.cs), before anything else that came with them, such as an answer to choose.
+        while (Dialogue.Pages.TryDequeue(out var page)) SayPage(page, now);
         // True when this pump's first line is a cursor's: that always cuts off older speech (see the end of Pump).
         bool cursorMoved = moved != null || boxNamed;
         int count = 0;
@@ -359,7 +364,8 @@ internal static class GameText
         if (order.Count > 0)
         {
             var num = Screens.ValueAfter(order, "Number:");
-            if (num != null)
+            if (Focus.ReadsAmounts) { }   // read from the amount itself (Focus.Amount)
+            else if (num != null)
             {
                 var tot = Screens.ValueAfter(order, "Total:");
                 string q = tot != null ? $"{num}, {tot} GP" : num;
@@ -399,6 +405,7 @@ internal static class GameText
                     var rows = now2.Select(Clean).Where(r => r.Length > cb.Length && r.EndsWith(" " + cb, StringComparison.Ordinal) && !r.Contains(':')).Distinct().ToList();
                     if (rows.Count == 1) nm = rows[0];
                 }
+                if (nm != null && Dialogue.WasTold(clean, now)) { if (now - _focusAt < 1500) continue; batch.Remove(clean); }   // the help bar's text, already with its item
                 if (nm != null) { clean = Clean(nm) + ". " + clean; if (now - _focusAt < 1500 && !clean.Contains("button")) { batch.Add(clean); continue; } }   // the cursor's help line: no wait
                 // Forum lists: the title under the cursor comes from the board itself (Forum.cs). The post being shown is read with
                 // its own title and writer instead (ForumHeaders below).
@@ -438,6 +445,7 @@ internal static class GameText
             }
             if ((clean.StartsWith("(") && d.Contains("<color76E1FF>")) || (d.Contains("@HOME") && KeyOfText.TryGetValue(d, out var hk2) && hk2.StartsWith("MainScenario"))) Navigator.Hint(HintWords(d));
             if (mute.Contains(clean)) continue;                          // read as part of a whole screen (Screens.cs)
+            if (Dialogue.WasTold(clean, now)) continue;                  // a conversation page or the help bar, read as it was set
             // The field HUD's HP and SP labels redraw after every talk or menu: read on request (R2 + Select) instead.
             if (KeyOfText.TryGetValue(d, out var hk) && (hk == "UI00543" || hk == "UI00023")) continue;
             // Every town's name is fetched when one loads (MHLP_CMN_TOWN_NAME_2 "Warring City Lumina Cloth" in Mac Anu);
@@ -454,12 +462,8 @@ internal static class GameText
             // at once, cutting off the one before, and their button legend only when it is new in the last minute.
             if (d.Contains("<icon") && KeyOfText.ContainsKey(d) && clean.Length < 200)
             {
-                string head = clean, legend = "";
-                int dot = clean.IndexOf(". ", StringComparison.Ordinal);
-                if (dot > 0 && clean.IndexOf("button", dot, StringComparison.Ordinal) > 0) { head = clean[..(dot + 1)]; legend = clean[(dot + 2)..]; }
-                if (legend.Length > 0 && (!_legendAt.TryGetValue(legend, out long la) || now - la > 60000)) { _legendAt[legend] = now; head = clean; }
-                // A line that is only a button legend ("Triangle button : Show All") is read once a minute.
-                if (dot < 0 && clean.Contains("button")) { if (_legendAt.TryGetValue(clean, out long lb) && now - lb < 60000) continue; _legendAt[clean] = now; }
+                string head = NoLegend(clean, now);
+                if (head.Length == 0) continue;
                 batch.Insert(0, head); Spoken[clean] = now;
                 continue;
             }
@@ -503,6 +507,7 @@ internal static class GameText
         // The cursor's line in one piece: "name, value. help. 2 of 6".
         // A menu that has just opened cuts off what came before it, but not another part of the same screen.
         bool openSaid = false;
+        _total = order.LastIndexOf("Total:") is >= 0 and var ti ? Screens.ValueAfter(order.GetRange(ti, order.Count - ti), "Total:") : null;
         foreach (var o in opened) { var t = Phrase(o, batch, box, now); if (t != null && !batch.Contains(t)) { batch.Add(t); openSaid = true; } }
         if (moved != null) { var t = Phrase(moved, batch, box, now); cursorMoved = t != null; if (t != null) { batch.Remove(t); batch.Insert(0, t); } }
         if (mail != null) { batch.Remove(mail); batch.Insert(0, mail); }
@@ -534,7 +539,9 @@ internal static class GameText
         if (batch.Count > 0) _namedAt = cursorMoved && !boxNamed && batch.Count == 1 ? now : 0;
         for (int i = 0; i < batch.Count; i++)
         {
-            bool cutOld = i == 0 && !helpOfNamed;
+            // Help or a message that comes without a button being pressed waits for what is being said.
+            // A question's first answer waits for the line that asks it; moving to another answer doesn't.
+            bool cutOld = i == 0 && !helpOfNamed && (cursorMoved || openSaid || batch[i] != box || now - Pad.PressedAt < 5000) && (cursorMoved || _pageAt == 0 || _pageAt < Pad.PressedAt || now - _pageAt > 15000);
             if (cutOld) _cutAt = now;
             Program.Say(batch[i], cutOld);
             Spoken[batch[i]] = now; SpokenShape[DigitShape(batch[i])] = now;
@@ -612,11 +619,12 @@ internal static class GameText
     {
         string Key(string? k) => k != null && Known.TryGetValue(k, out var v) ? Clean(v) : "";
         string Said(string t) => Clean(Known.TryGetValue(t, out var v) ? v : t);
-        string name = l.NameKey != null ? Key(l.NameKey) : Said(l.Name), value = Said(l.Value), help = Said(l.Help), ctx = Said(l.Context);
+        string name = l.NameKey != null ? Key(l.NameKey) : Said(l.Name), value = Said(l.Value), help = Said(l.Help), ctx = l.ContextKey != null ? Key(l.ContextKey) : Said(l.Context);
         if (l.NameKey != null && name.Length == 0) { Logger.Info("Focus", $"no text for {l.NameKey}"); return null; }
         if (ctx.Length > 0) batch.Remove(ctx);
+        if (l.Kind == "amount" && _total != null) value = _total + " GP";
         if (help.Length > 0) batch.Remove(help);
-        else if (l.Kind is not ("yesno" or "member" or "target"))
+        else if (l.Kind is not ("yesno" or "member" or "target" or "amount"))
         {
             // "Potion. Restores 150 HP." belongs to "Potion"; a message box's new text belongs to what the cursor is on.
             int at = -1;
@@ -628,12 +636,17 @@ internal static class GameText
                 { at = i; if (head.Length > name.Length) name = head; help = batch[i][(dot + 2)..]; }
                 else if (l.NameFromHelp && dot > 0 && box == null) { at = i; help = batch[i]; }
             }
-            if (at < 0 && box != null && (at = batch.IndexOf(box)) >= 0) help = box;
+            if (at < 0 && box != null) { help = box; at = batch.IndexOf(box); }
             if (at >= 0) batch.RemoveAt(at);
+            if (box != null && help.EndsWith(box, StringComparison.Ordinal)) batch.Remove(box);
             if (l.NameFromHelp && help.Length == 0)
             {
                 if (now - l.When < 500) { _waiting = l; return null; }
+                if (l.LateKey != null) name = Key(l.LateKey);
+                if (name.Length == 0)
+                {
                 Logger.Info("Focus", $"no help line for {l.Kind} {l.At} of {l.Of}"); return null;
+                }
             }
         }
         if (name.Length > 0) batch.Remove(name);
@@ -646,6 +659,38 @@ internal static class GameText
         Logger.Info("Focus", $"{l.Kind}{(l.Moved ? "" : " opened")}: {s}");
         return s;
     }
+
+    // One conversation page: "Speaker: line" in one call. A button pressed since the last page moved the conversation on, so
+    // the old line is cut off. A page that comes by itself (a scene, companions talking) waits for the one before it.
+    private static long _pageAt; private static string? _total;
+    private static void SayPage(Dialogue.Page p, long now)
+    {
+        string Words(string t) => Known.TryGetValue(t, out var v) ? v : LooksLikeKey(t) || t.Contains("Scenario") ? "" : t;
+        string raw = Words(p.Line), line = Clean(raw), who = Clean(Words(p.Speaker));
+        if (line.Length == 0 || !HasLetter(line) && !line.Contains("...")) { Logger.Info("Dialogue", $"no words for {p.Line}"); return; }   // left to the drawn text
+        string said = HasLetter(who) || who.Contains('?') ? $"{who}: {line}" : line;
+        bool cut = Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
+        Logger.Info("Dialogue", $"style {p.Style}{(cut ? "" : " queued")}: {said}");
+        Program.Say(said, cut);
+        _pageAt = _lateAt = now; if (cut) _cutAt = now;
+        Dialogue.Tell(line, now); if (who.Length > 0) Dialogue.Tell(who, now);
+        lock (ReviewLines) { ReviewLines.Add(said); if (ReviewLines.Count > 60) ReviewLines.RemoveRange(0, ReviewLines.Count - 60); _reviewAt = ReviewLines.Count - 1; }
+        // Haseo's thoughts name where to go next; the game marks the name in the line itself.
+        if (line.StartsWith('(') || raw.Contains("@HOME") && p.Line.StartsWith("MainScenario", StringComparison.Ordinal)) Navigator.Hint(HintWords(raw));
+    }
+
+    // Takes the buttons off the end of a help line ("Launch Mail Station. Confirm button : Confirm") when they were read less than
+    // a minute ago. A line that is only buttons ("Triangle button : Show All") is then left out whole.
+    private static string NoLegend(string clean, long now)
+    {
+        bool Fresh(string t) { if (_legendAt.TryGetValue(t, out long at) && now - at < 60000) return false; _legendAt[t] = now; return true; }
+        int dot = clean.IndexOf(". ", StringComparison.Ordinal);
+        if (dot > 0 && clean.IndexOf("button", dot, StringComparison.Ordinal) > 0) return Fresh(clean[(dot + 2)..]) ? clean : clean[..(dot + 1)];
+        return dot < 0 && clean.Contains("button :") && !Fresh(clean) ? "" : clean;
+    }
+
+    // The help bar's text (Volume 1), from the function that sets it.
+    public static void HelpBar(IntPtr t) => BoxText.Enqueue(((IntPtr)1, t == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(t) ?? ""));
 
     // Select + Down / Select + Up: the next or previous line of the last page, or of recent screen text.
     private static string? _outlineKey; private static long _outlineAt;

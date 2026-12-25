@@ -22,6 +22,8 @@ internal sealed class FocusLine
 {
     public string Kind = "", Context = "", Name = "", Value = "", Help = "";
     public string? NameKey;
+    public string? ContextKey;    // the same for Context
+    public string? LateKey;       // names the item when its help line doesn't come
     public int At, Of;            // place in the list, from 1; 0 when the game has no list
     public bool Moved;            // the player moved: cut off older speech. False when a menu has just opened
     public bool NameFromHelp;     // the item is a picture or known only by its help line, which is spoken instead
@@ -60,7 +62,7 @@ internal static unsafe class Focus
         FocusLine? moved = null; var opened = new List<FocusLine>();
         while (Lines.TryDequeue(out var l))
         {
-            if (l.Kind == "list" && Owned.ContainsKey(l.Owner)) continue;
+            if (l.Kind == "list" && Owned.TryGetValue(l.Owner, out long until) && l.When <= until) continue;
             if (l.Moved) { moved = l; opened.Clear(); }
             else if (moved == null) { opened.RemoveAll(o => o.Kind == l.Kind); opened.Add(l); }
             else if (l.Kind != moved.Kind) opened.Add(l);
@@ -72,7 +74,7 @@ internal static unsafe class Focus
 
     [DllImport("kernel32.dll")] private static extern bool ReadProcessMemory(IntPtr proc, IntPtr addr, byte* to, IntPtr size, out IntPtr read);
     // Text through a pointer that might not be one: this read fails quietly where a plain read would end the game.
-    private static string Text(long p)
+    internal static string Text(long p)
     {
         if (p < 0x10000 || p > 0x7FFFFFFEFFFF) return "";
         byte* b = stackalloc byte[512];
@@ -83,7 +85,7 @@ internal static unsafe class Focus
         while (len == n && len > 0 && (b[len - 1] & 0x80) != 0) len--;   // don't end inside a letter
         return Encoding.UTF8.GetString(b, len);
     }
-    private static bool Read<T>(long p, out T v) where T : unmanaged
+    internal static bool Read<T>(long p, out T v) where T : unmanaged
     {
         T t = default; v = default;
         if (p < 0x10000 || !ReadProcessMemory((IntPtr)(-1), (IntPtr)p, (byte*)&t, (IntPtr)sizeof(T), out _)) return false;
@@ -109,9 +111,9 @@ internal static unsafe class Focus
 
     // ---- installing -------------------------------------------------------------------------------------------
 
-    private static short[] P(string s) => s.Split(' ').Select(x => x == "??" ? (short)-1 : Convert.ToInt16(x, 16)).ToArray();
+    internal static short[] P(string s) => s.Split(' ').Select(x => x == "??" ? (short)-1 : Convert.ToInt16(x, 16)).ToArray();
 
-    private static long Locate(string file, IntPtr module, string name, string pattern)
+    internal static long Locate(string file, IntPtr module, string name, string pattern)
     {
         long a = GameText.FindIn(module, P(pattern));
         Logger.Info("Focus", $"{name} in {file}: {(a == 0 ? "not found" : $"0x{a - (long)module:X}")}");
@@ -169,6 +171,13 @@ internal static unsafe class Focus
         Hook(file, module, "game options", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B F1 0F 29 74 24 60 48 8B 0D ?? ?? ?? ??", GameOptions);
         Hook(file, module, "data manager yes/no", "40 55 53 57 41 57 48 8D AC 24 58 FF FF FF 48 81 EC A8 01 00 00 48 8B 05 ?? ?? ?? ??", SaveYesNo);
         Hook(file, module, "memory card yes/no", "4C 8B DC 55 57 49 8D 6B 88 48 81 EC 68 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 F3 0F 10 89 1C 08 00 00", SaveYesNo);
+        Hook(file, module, "turning lists", "48 89 5C 24 18 48 89 74 24 20 57 41 56 41 57 48 81 EC 80 00 00 00", Turning);
+        Hook(file, module, "plain lists", "48 89 5C 24 08 57 48 83 EC 20 48 8B 01 48 8B F9 48 8B 58 08 48 8B CB FF 15 ?? ?? ?? ?? 48 8B CF FF D3 48 8B 07 48 8B 58 28", PlainPicker);
+        Hook(file, module, "amount up", "40 53 48 83 EC 40 4C 8B 41 10 B3 01 BA 01 00 00 00 41 8B 40 0C 45 8B 48 10 FF C8 85 C0 7E ?? 90 8D 14 92 03 D2 48 83 E8 01 75 ?? 41 01 50 10", Amount);
+        Hook(file, module, "amount down", "40 53 48 83 EC 40 4C 8B 41 10 B3 01 BA 01 00 00 00 41 8B 40 0C 45 8B 48 10 FF C8 85 C0 7E ?? 90 8D 14 92 03 D2 48 83 E8 01 75 ?? 41 29 50 10", Amount);
+        Hook(file, module, "amount, higher digit", "40 53 48 83 EC 40 48 8B 41 10 48 8B D9 44 8B 48 10 FF 40 0C", Amount);
+        Hook(file, module, "amount, lower digit", "40 53 48 83 EC 40 48 8B 41 10 48 8B D9 44 8B 48 10 FF 48 0C", Amount);
+        ReadsAmounts = true;
         // The same screens in every volume, but compiled differently in each, so each has its own pattern.
         if (Layout.Of(file) == null || !Layout.Known) return;
         _vol1 = file.Contains("vol1", StringComparison.OrdinalIgnoreCase); _party = 0;
@@ -184,6 +193,20 @@ internal static unsafe class Focus
             Hook2(file, module, "whose items", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B E9 85 D2", WhoseItems);
         }
         int volume = Layout.Now.Volume;
+        _skillKeys = 0;
+        if (_vol1)
+        {
+            // Turns a skill's id into its text: "mov rbx, [keys]" is 0x1D bytes in.
+            long t = Locate(file, module, "skill names", "40 55 57 48 83 EC 28 48 63 EA 48 8B F9 C6 01 00 85 D2 0F 88 ?? ?? ?? ?? 48 89 5C 24 40 48 8B 1D");
+            if (t != 0) _skillKeys = t + 0x24 + *(int*)(t + 0x20);
+        }
+        Hook(file, module, "skills", "40 57 48 83 EC 20 8B 41 18 48 8B F9 83 F8 03 75 ?? B8 FE FF FF FF", Skills);
+        Hook2(file, module, "tactics", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 85 D2 0F 85 ?? ?? ?? ?? " + volume switch
+        {
+            1 => "8B 05 ?? ?? ?? ?? A8 02 74 ?? 48 8D 05 25 FD FF FF 48 89 81 90 00 00 00",
+            2 => "8B 05 ?? ?? ?? ?? A8 02 74 ?? 48 8D 05 75 FD FF FF",
+            _ => "48 8B 05 ?? ?? ?? ?? 48 85 C0 74 ?? 48 83 C0 20 8B 00 A8 02 74 ?? 48 8D 05 69 FD FF FF"
+        }, Tactics);
         Hook(file, module, "skill trigger", volume switch
         {
             1 => "40 56 48 81 EC 30 04 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 84 24 20 04 00 00",
@@ -296,24 +319,98 @@ internal static unsafe class Focus
     // ListWnd (0x10A1E0 in Volume 1), the window behind 28 screens: items, equipment, shops, trades, quests, books, saves
     // and more all pass through this update. +0x28 to +0x30 the rows (0x28 bytes, each starting with a C++ string),
     // +0x7C columns, +0x94 and +0x9C the cursor's row and column, +0xB4 how solid it is drawn (0 is hidden).
-    private static readonly ConcurrentDictionary<long, bool> Owned = new();   // lists another reader speaks for
+    private static readonly ConcurrentDictionary<long, long> Owned = new();   // lists another reader speaks for, and until when
+    // The row under a list's cursor: its text, place and count. False when the list is hidden, empty or out of range.
+    private static bool Row(IntPtr w, out string text, out long cur, out long n, out long sig)
+    {
+        text = ""; cur = 0; sig = 0;
+        long begin = *(long*)(w + 0x28); n = (*(long*)(w + 0x30) - begin) / 0x28;
+        if (*(long*)(w + 0x118) == 0 || begin == 0 || n is <= 0 or > 2000 || *(uint*)(w + 0xB4) < 0x40) return false;
+        cur = (long)*(int*)(w + 0x94) * *(int*)(w + 0x7C) + *(int*)(w + 0x9C);
+        if (cur < 0 || cur >= n || !Str(begin + cur * 0x28, out text)) return false;
+        // The row's text is part of the signature: another tab can put another item under the same cursor.
+        sig = Hash(text) * 31 + cur;
+        return true;
+    }
+    // A C++ string: +0x10 how long, +0x18 how much room; above 15 the letters are elsewhere and it starts with their address.
+    private static bool Str(long at, out string text)
+    {
+        text = "";
+        if (!Read(at + 0x10, out long len) || !Read(at + 0x18, out long cap) || len is < 0 or > 1000 || cap < 15) return false;
+        if (len == 0) return true;
+        long t = at; if (cap > 15 && !Read(at, out t)) return false;
+        text = Text(t); return true;
+    }
+    private static long Hash(string t) { long h = 1469598103934665603; foreach (char c in t) h = (h ^ c) * 1099511628211; return h; }
     private static void List(IntPtr w)
     {
-        long begin = *(long*)(w + 0x28), n = (*(long*)(w + 0x30) - begin) / 0x28;
-        if (*(long*)(w + 0x118) == 0 || begin == 0 || n is <= 0 or > 2000 || *(uint*)(w + 0xB4) < 0x40) return;
-        long cur = (long)*(int*)(w + 0x94) * *(int*)(w + 0x7C) + *(int*)(w + 0x9C);
-        if (cur < 0 || cur >= n) return;
-        byte* row = (byte*)(begin + cur * 0x28);
-        long len = *(long*)(row + 0x10), cap = *(long*)(row + 0x18);
-        if (len is < 0 or > 1000 || cap < 15) return;
-        byte* t = cap > 15 ? *(byte**)row : row;
-        // The row's text is part of the signature: another tab can put another item under the same cursor.
-        long sig = 1469598103934665603; for (int i = 0; i < len; i++) sig = (sig ^ t[i]) * 1099511628211;
-        if (!Changed((long)w, sig * 31 + cur, out bool moved) || len == 0) return;
+        if (!Row(w, out string text, out long cur, out long n, out long sig)) return;
+        if (!Changed((long)w, sig, out bool moved) || text.Length == 0) return;
         string cls = World.ClassNameOf(*(IntPtr*)w);
         if (Menu.ReadsSaves && cls == "SaveDataList") return;   // Menu reads these with their chapter
-        Post(new FocusLine { Kind = "list", Owner = (long)w, Name = Encoding.UTF8.GetString(t, (int)len), At = (int)cur + 1, Of = (int)n, Moved = moved });
+        if (cls == "TacticsListWnd" && !moved) return;          // two of these open together: Tactics says which has the cursor
+        Post(new FocusLine { Kind = "list", Owner = (long)w, Name = text, At = (int)cur + 1, Of = (int)n, Moved = moved });
         Logger.Info("Focus", $"{cls} {cur + 1} of {n}{(moved ? "" : " (opened)")}");
+    }
+
+    // The turning lists (GyroMenuList, 0x110AF0 each frame): the Memora and the Arena's teams. The items are C++ strings from
+    // +8 to +0x10, +0x30 the cursor, +0xE4 is 1 while open. The plain ones (MenuList, 0x1089B0) are the same up to +0x30.
+    private static void Turning(IntPtr m) { if (*(int*)(m + 0xE4) == 1) Picker(m); }
+    private static void PlainPicker(IntPtr m) { if (World.ClassNameOf(*(IntPtr*)m).EndsWith("MenuList", StringComparison.Ordinal)) Picker(m); }
+    private static void Picker(IntPtr m)
+    {
+        long begin = *(long*)(m + 8), n = (*(long*)(m + 0x10) - begin) / 0x20; int cur = *(int*)(m + 0x30);
+        if (begin == 0 || n is <= 0 or > 2000 || cur < 0 || cur >= n || !Str(begin + 0x20L * cur, out string text)) return;
+        if (Changed((long)m, Hash(text) * 31 + cur, out bool moved) && text.Length > 0)
+            Post(new FocusLine { Kind = "picker", Owner = (long)m, Name = text, At = cur + 1, Of = (int)n, Moved = moved });
+    }
+
+    // The Skills screen (ccSkillWnd, 0x625780 each frame): +0x18 is 1 when open, +0x10 has 8 or 0x20 while a skill is being used.
+    // +0x8C the member, +0x6C which of three kinds of skill, each a list per member (at +0xC8, +0xB0, +0x98), +0x70 the
+    // cursor. A list has how many at +4 and the skills' ids at +0x10. The help bar names the skill and says what it does.
+    private static long _skillKeys;
+    private static readonly ConcurrentDictionary<long, int> SkillMember = new();
+    private static void Skills(IntPtr w)
+    {
+        if (*(int*)(w + 0x18) != 1 || (*(byte*)(w + 0x10) & 0x28) != 0) return;
+        int kind = *(int*)(w + 0x6C), member = *(int*)(w + 0x8C), cur = *(int*)(w + 0x70);
+        if (kind is < 0 or > 2 || member is < 0 or > 2) { Doubt($"skill list {kind}, member {member}"); return; }
+        long list = *(long*)(w + (kind == 0 ? 0xC8 : kind == 1 ? 0xB0 : 0x98) + 8 * member);
+        if (!Read(list + 4, out int n) || n is <= 0 or > 400 || cur < 0 || cur >= n || !Read(list + 0x10, out long ids) || !Read(ids + 4L * cur, out int id)) return;
+        if (!Changed((long)w, ((id * 1000L + cur) * 3 + kind) * 3 + member, out bool moved)) return;
+        bool who = !moved || !SkillMember.TryGetValue((long)w, out int was) || was != member; SkillMember[(long)w] = member;
+        string? late = _skillKeys != 0 && id is >= 0 and < 2000 && Read(_skillKeys, out long keys) && Read(keys + 8L * id, out long k) ? Text(k) : null;
+        Post(new FocusLine { Kind = "skill", Owner = (long)w, ContextKey = who ? NameKeyOf(Member(member)) : null, NameFromHelp = true, LateKey = late, At = cur + 1, Of = n, Moved = moved });
+    }
+
+    // Tactics (TacticsMenuWnd, 0x6340E0(window, 0) while choosing whose tactics to change): +0x89 which of the two members, +0x88 how
+    // many; their panels at +0x78 and their lists at +0x68. A panel knows its member by the number their name goes by.
+    private static void Tactics(IntPtr w, int drawing)
+    {
+        if (drawing != 0) return;
+        int n = *(byte*)(w + 0x88), side = *(byte*)(w + 0x89);
+        if (n is < 1 or > 2 || side >= n) return;
+        long until = Environment.TickCount64 + 100;
+        for (int i = 0; i < 2; i++) { long l = *(long*)(w + 0x68 + 8 * i); if (l != 0) Owned[l] = until; }
+        long list = *(long*)(w + 0x68 + 8 * side), panel = *(long*)(w + 0x78 + 8 * side);
+        if (list == 0 || !Row((IntPtr)list, out string tactic, out _, out _, out long sig)) return;
+        if (!Changed((long)w, sig * 2 + side, out bool moved)) return;
+        string? who = Read(panel + (_vol1 ? 0x8C : 0xAC), out short id) && id is >= 0 and < 100 ? $"spcName_{id:000}_A" : null;
+        Post(new FocusLine { Kind = "tactics", Owner = (long)w, ContextKey = who, Name = tactic, At = side + 1, Of = n, Moved = moved });
+    }
+
+    // Choosing how many (NumSelect): each direction has its own function (0x115560 up, 0x1155E0 down, 0x115660 and 0x115710 to the
+    // next digit). +0x10 points at five numbers: most, least, how many digits, the digit being changed (from 1) and the amount.
+    public static bool ReadsAmounts;
+    private static readonly string[] Digit = { "ones", "tens", "hundreds", "thousands", "ten thousands", "hundred thousands", "millions" };
+    private static readonly ConcurrentDictionary<long, int> DigitAt = new();
+    private static void Amount(IntPtr s)
+    {
+        long box = *(long*)(s + 0x10);
+        if (!Read(box, out int most) || !Read(box + 4, out int least) || !Read(box + 0xC, out int digit) || !Read(box + 0x10, out int amount)) return;
+        if (amount < Math.Min(least, most) || amount > Math.Max(least, most) || digit is < 1 or > 7) { Doubt($"amount {amount} of {least} to {most}, digit {digit}"); return; }
+        bool other = DigitAt.TryGetValue((long)s, out int was) ? was != digit : digit != 1; DigitAt[(long)s] = digit;
+        Post(new FocusLine { Kind = "amount", Owner = (long)s, Context = other ? Digit[digit - 1] : "", Name = amount.ToString(), Moved = true });
     }
 
     // ccPartyWnd (0x5BD7C0): +0x18 is 1 when ready, +0x68 the details, +0x70 the list, whose rows' states are shorts at +0x148.
@@ -323,7 +420,7 @@ internal static unsafe class Focus
     {
         long list = *(long*)(w + 0x70), info = *(long*)(w + 0x68);
         if (list == 0) return;
-        Owned[list] = true; PartyAt = Environment.TickCount64;
+        Owned[list] = Environment.TickCount64 + 100; PartyAt = Environment.TickCount64;
         if (*(int*)(w + 0x18) != 1) return;
         long begin = *(long*)(list + 0x28), n = (*(long*)(list + 0x30) - begin) / 0x28;
         int cur = *(int*)(list + 0x94) * *(int*)(list + 0x7C) + *(int*)(list + 0x9C);
@@ -366,7 +463,7 @@ internal static unsafe class Focus
     private static readonly ConcurrentDictionary<long, int> OptionValue = new();
     private static void GameOptions(IntPtr o)
     {
-        long list = *(long*)(o + 0x10); if (list != 0) Owned[list] = true;
+        long list = *(long*)(o + 0x10); if (list != 0) Owned[list] = Environment.TickCount64 + 100;
         int cur = *(int*)(o + 0x18);
         if (cur is < 0 or > 7) return;
         int of = 4;
