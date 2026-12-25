@@ -2984,3 +2984,9 @@ Played by script in Volume 1 from a save in Mac Anu: Chaos Gate, words, field, f
 - Quick taps of F3 to F11 work: Proton doesn't report "pressed since the last look", so a small thread looks every 15 ms.
 - A beaten enemy isn't announced with "0 percent".
 - Towns: when every way was marked unreachable, the route became a straight line through the walls until the player left the town. The marks are now forgotten and the way is searched again.
+
+### Added in 0.9.80: the title's load screen (checked outside the game only)
+
+"Continue from a saved game" read headings ("No.", "Level", "Date") and "No Data" instead of the file under the cursor. It is a screen of
+the title's own, not the volumes' save menu. Its page, cursor and files are now read: "File 1, First Cry, level 1, 12/25/26, played 2
+minutes, 1 of 16". The screen that loads a save of the volume before is built the same way and is read too.

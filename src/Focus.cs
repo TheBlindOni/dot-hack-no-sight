@@ -164,6 +164,15 @@ internal static unsafe class Focus
             _page = 0; _exactTitle = false;
             Hook2(file, module, "title menus", "48 89 5C 24 18 55 56 57 41 54 41 55 41 56 41 57 48 8D 6C 24 D9 48 81 EC B0 00 00 00 48 8B 81 E0 00 00 00", TitleMenu);
             Hook(file, module, "yes/no box", "40 53 48 83 EC 40 83 79 10 02 48 8B D9 0F 85 ?? ?? ?? ?? 48 8B 15 ?? ?? ?? ??", SelectBox);
+            if (file.Contains("title", StringComparison.OrdinalIgnoreCase))
+            {
+                // Two screens built alike: loading a save of the volume (page 6) and, for a new game, one of the volume before (page 0x33).
+                // Both start by reading the number of the page, "mov ecx, [page]" and "movsxd rcx, [page]".
+                string load = "48 8B C4 56 57 41 54 41 56 41 57 48 81 EC C0 00 00 00 48 C7 44 24 60 FE FF FF FF 48 89 58 08 48 89 68 18 48 8B F1 8B 0D";
+                long p1 = Locate(file, module, "load screen", load);
+                if (p1 != 0) { _loadPage = p1 + 0x2C + *(int*)(p1 + 0x28); Hook(file, module, "load screen", load, LoadScreen); }
+                Hook(file, module, "load screen, volume before", "48 8B C4 57 41 54 41 55 41 56 41 57 48 81 EC 80 00 00 00 48 C7 40 B8 FE FF FF FF 48 89 58 08 48 89 68 18 48 89 70 20 0F 29 70 C8", LoadScreen);
+            }
             long at = Locate(file, module, "options page", "8B 15 ?? ?? ?? ?? 4C 8B BC 24 10 01 00 00 8D 42 FC 83 F8 17 0F 87");
             byte* c = (byte*)at;
             // "mov edx, [page]" starts the pattern; 0x35 on, "movsx rax, byte [rax+r12+cursors]" holds the cursors' offset.
@@ -243,6 +252,31 @@ internal static unsafe class Focus
     }
 
     // ---- title and Terminal Disc ------------------------------------------------------------------------------
+
+    // Title 0x12F360 and 0x12FED0 (menu), each frame. +0x14F0 the window: +8 is 4 and +0xC is 2 while a file can be chosen, +0x18 the cursor
+    // (0 to 15), from +0x34 the files, 0x30 bytes each: +0 used, +4 time played in 1/60 s, +8 year, +0xC month, +0xD day, +0x18 level.
+    // +0xFF8 is the text at the bottom: the file's chapter, that the volume is finished, or "No Data".
+    private static long _loadPage; public static long LoadAt;
+    private static void LoadScreen(IntPtr m)
+    {
+        LoadAt = Environment.TickCount64;
+        if (!Read(_loadPage, out int page) || page is not (6 or 0x33)) return;
+        long w = *(long*)(m + 0x14F0);
+        if (!Read(w + 8, out int state) || state != 4 || !Read(w + 0xC, out int step) || step != 2 || !Read(w + 0x18, out int cur)) return;
+        if (cur is < 0 or > 15) { Doubt($"load screen, cursor {cur}"); return; }
+        long rec = w + 0x34 + 0x30 * cur; bool used = *(byte*)rec != 0;
+        string name = Text(*(long*)(m + 0xFF8));
+        if (name.Length == 0 || !Changed(w, Hash(name) * 31 + cur, out bool moved)) return;
+        string value = "";
+        if (used)
+        {
+            int time = *(int*)(rec + 4), month = *(byte*)(rec + 0xC), day = *(byte*)(rec + 0xD), level = *(int*)(rec + 0x18), hours = time / 216000, minutes = time / 3600 % 60;
+            if (level is > 0 and < 1000) value = $"level {level}";
+            if (month is >= 1 and <= 12 && day is >= 1 and <= 31) value += $", {month}/{day}/{*(int*)(rec + 8) % 100:00}";
+            if (time >= 0) value += ", played " + (hours > 0 ? $"{hours} {(hours == 1 ? "hour" : "hours")} " : "") + $"{minutes} {(minutes == 1 ? "minute" : "minutes")}";
+        }
+        Post(new FocusLine { Kind = "title", Owner = w, ContextKey = moved ? null : "MTITLE_DATALOAD", Name = $"File {cur + 1}, {name}", Value = value.TrimStart(',', ' '), At = cur + 1, Of = 16, Moved = moved });
+    }
 
     // Title 0x1230F0(menu, cursor): main title, volume menu and New Game are one object. +0 the screen, +8 not 0 while
     // changing, +0xC the cursor, +0xE0 the rows (0xB8 bytes each), +0x320 pointers to the rows shown, up to an empty one.

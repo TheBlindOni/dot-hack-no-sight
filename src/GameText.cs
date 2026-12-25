@@ -414,6 +414,9 @@ internal static class GameText
             if (k != null && (IsModeName(k) || (now - Focus.PartyAt < 1000 && PartyOwn(k)))) continue;   // read with the cursor
             string clean = Clean(d);
             if (k != null && Focus.Volume1 && Stray(k, opened)) continue;
+            // The title's load screen: its rows and headings, read with the cursor.
+            if (now - Focus.LoadAt < 1500 && (clean == "LV" || SaveRow.IsMatch(clean) || (k != null && (k is "MTITLE_DATALOAD" or "MHLP_SAVE_SHOP_LV" or "MHLP_NODATA"
+                || k.StartsWith("saveload_", StringComparison.Ordinal) || k.StartsWith("MHLP_EVID_", StringComparison.Ordinal) || k.StartsWith("MHLP_VOL_", StringComparison.Ordinal))))) continue;
             // What passers-by say: after everything else, not over a conversation, and the same line once in a minute.
             if (k != null && k.StartsWith("PCSpeechBubble", StringComparison.Ordinal))
             {
