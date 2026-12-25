@@ -77,14 +77,14 @@ internal static class Screens
             {
                 if (_resultSeen == 0 || now - _resultSeen > 3000) { _resultLevel0 = lv; _resultGain = nums[1]; _resultSaid = false; _resultKey = ""; }
                 _resultSeen = now;
-                if (lv > LastLevel && LastLevel >= 0 && lv > _resultLevel0) { say.Add($"Level up! Level {lv}"); _resultLevel0 = lv; }
+                if (lv > LastLevel && LastLevel >= 0 && lv > _resultLevel0) { if (now - Pages.ResultAt > 120000) say.Add($"Level up! Level {lv}"); _resultLevel0 = lv; }
                 LastLevel = lv;
                 string key = string.Join(",", nums);
                 if (key != _resultKey) { _resultKey = key; _resultStable = now; }
                 else if (!_resultSaid && now - _resultStable > 700)
                 {
                     _resultSaid = true;
-                    say.Add($"Level {lv}. Gained {_resultGain} EXP. EXP {nums[2]} of {nums[3]}.");
+                    if (now - Pages.ResultAt > 120000) say.Add($"Level {lv}. Gained {_resultGain} EXP. EXP {nums[2]} of {nums[3]}.");
                 }
             }
         }
@@ -115,9 +115,12 @@ internal static class Screens
     {
         var parts = new List<string>();
         // Haseo's own HP and SP with their maximums, straight from the game (0.9.59); the HUD's numbers otherwise.
-        if (Combat.HealthLine.Length > 0 && Environment.TickCount64 - Combat.HealthAt < 10000) parts.Add(Combat.HealthLine);
+        var party = Focus.PartyHealth();   // everyone, by name (Volume 1)
+        if (party.Count > 0) parts.AddRange(party);
+        else if (Combat.HealthLine.Length > 0 && Environment.TickCount64 - Combat.HealthAt < 10000) parts.Add(Combat.HealthLine);
         else if (_hud.Count >= 2) parts.Add($"HP {_hud[0]}, SP {_hud[1]}");
-        for (int i = 2, m = 2; i + 1 < _hud.Count; i += 2, m++) parts.Add($"member {m}: HP {_hud[i]}, SP {_hud[i + 1]}");
+        if (party.Count == 0) for (int i = 2, m = 2; i + 1 < _hud.Count; i += 2, m++) parts.Add($"member {m}: HP {_hud[i]}, SP {_hud[i + 1]}");
+        if (Pages.TargetLine() is { Length: > 0 } target) parts.Add(target);
         if (LastLevel >= 0) parts.Add($"level {LastLevel}");
         if (LastChim.Length > 0) parts.Add($"Chim {LastChim}");
         return parts.Count == 0 ? "no status seen yet" : string.Join(". ", parts);

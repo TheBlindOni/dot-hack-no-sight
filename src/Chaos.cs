@@ -1,6 +1,6 @@
 // .hack//N.S.: the Chaos Gate's Area panel.
 // From the decompiled vol1 code: 0x2848F0 (FUN_1802848F0) fills the Area panel for three Area Words, every time the
-// cursor moves in Bookmark, Warp Record or Area Word (FUN_18028A950 passes the three chosen word numbers):
+// cursor moves in Area Word, and when a row of Bookmark or Warp Record is chosen (FUN_18028A950 passes the three chosen word numbers):
 //   panel+0x58 / +0x60 / +0x68  the three words, already in the game's language (null where a word isn't chosen)
 //   panel+0x48 the Area's kind and +0x4C its sub kind (from the Area record +0x18 / +0x20; they pick the
 //              panel's picture), +0x2C / +0x30 two levels (the panel's two number displays)
@@ -38,6 +38,9 @@ internal static unsafe class Chaos
     // word (0x130 bytes apart) +0xC8 how many there are and +0xF0 the cursor, both shorts. Volume 4 is built differently.
     private const string WordPattern = "40 53 48 83 EC 20 48 8B 91 {0} 00 00 48 8B D9 4C 63 42 0C 48 8D 42 10 48 85 C0";
     [Function(CallingConventions.Microsoft)] public delegate long WordFn(IntPtr self);
+    // Bookmark and Warp Record are lists: their wheels are only set to the chosen row, and while the page opens to the first
+    // words, which is no row at all. Random's wheels turn by themselves; its Area is read when they stop.
+    private static bool _opening;
     private static int _depth; private static IntPtr _panel;
     private static readonly string[] Place = { "First word", "Second word", "Third word" };
     private static readonly Dictionary<long, (int Which, int Cur, int Of, long At)> Words = new();
@@ -60,9 +63,10 @@ internal static unsafe class Chaos
             int o = off; IHook<WordFn>? hw = null;
             WordFn fw = w =>
             {
-                long r; _depth++;
+                long r; _depth++; _opening = o != 0x1B0 && o != 0x1B8 && Layout.Now.Volume == 1 && *(int*)(w + 0x18) != 1;
                 try { r = hw!.OriginalFunction(w); } finally { _depth--; }
-                try { OnWord(w, o); } catch { }
+                _opening = false;
+                if (o == 0x1B0) try { OnWord(w, o); } catch { }
                 return r;
             };
             hw = Program.Hooks.CreateHook(fw, at).Activate(); Keep.Add(fw); Keep.Add(hw);
@@ -119,6 +123,6 @@ internal static unsafe class Chaos
         _last = sig;
         Logger.Info("Chaos", $"panel: \"{name}\" (words {a} {b} {c}), kind {kind}, sub kind {sub}, levels {l1} {l2}, special {special}");
         // While words are being chosen, one or two of them aren't an Area yet.
-        if (name.Length > 0 && (_depth == 0 || words.Count == 3)) Moved.Enqueue((name, kind, sub, l1, l2, special));
+        if (name.Length > 0 && !_opening && (_depth == 0 || words.Count == 3)) Moved.Enqueue((name, kind, sub, l1, l2, special));
     }
 }

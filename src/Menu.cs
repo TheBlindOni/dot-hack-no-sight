@@ -64,6 +64,7 @@ internal static unsafe class Menu
             SetItemsFn f = (w, it, n) => { long r = h!.OriginalFunction(w, it, n); try { OnSetItems(w); } catch { } return r; };
             h = Program.Hooks.CreateHook(f, set).Activate(); Keep.Add(f); Keep.Add(h);
         }
+        Focus.Hook(file, module, "menu step", StepPattern, OnStep);
         foreach (var a in new[] { up, down })
         {
             if (a == 0) continue;
@@ -135,7 +136,29 @@ internal static unsafe class Menu
             Choice.RecentAt = Environment.TickCount64;
         }
         Logger.Info("Menu", $"menu 0x{(long)menu:X}: {string.Join(" / ", lines)}; cursor {cur}");
-        if (cur >= 0 && cur < lines.Length && lines[cur].Length > 0) Focus.Post("menu", lines[cur], cur + 1, lines.Length, false);
+        if (cur >= 0 && cur < lines.Length && lines[cur].Length > 0) Opened(menu, lines, cur);
+    }
+
+    private static void Opened(IntPtr menu, string[] lines, int cur) =>
+        Focus.Post(new FocusLine { Kind = "menu", Owner = (long)menu, Name = lines[cur], At = cur + 1, Of = lines.Length });
+
+    // 0x579680, the menu's own step each frame: +0x18 is 0 opening, 1 open, 2 closing, 3 closed, 4 and 5 under another page,
+    // 6 and 7 coming back from one. Back from a page the cursor is where it was, so nothing else would say it.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<long, int> StateOf = new();
+    private const string StepPattern = "48 8B C4 48 89 58 08 48 89 70 10 48 89 78 18 55 41 56 41 57 48 8D 68 A1 48 81 EC 90 00 00 00 0F 29 70 D8 48 8D 15 ?? ?? ?? ?? 0F 29 78 C8 4C 8B F1";
+    private static void OnStep(IntPtr menu)
+    {
+        int state = *(int*)(menu + 0x18);
+        int was = StateOf.TryGetValue((long)menu, out int s) ? s : state;
+        if (was == state) { StateOf.TryAdd((long)menu, state); return; }
+        StateOf[(long)menu] = state;
+        if (StateOf.Count > 200) StateOf.Clear();
+        if (state != 1 || was is < 4 or > 7) return;
+        var lines = ReadItems(menu); int cur = *(int*)(menu + 0x64);
+        if (cur < 0 || cur >= lines.Length || lines[cur].Length == 0) return;
+        lock (Lines) { Lines[(long)menu] = lines; Polled[(long)menu] = (cur, Environment.TickCount64); Shape[(long)menu] = ShapeOf(menu); }
+        Logger.Info("Menu", $"back in the menu, cursor {cur}: {lines[cur]}");
+        Opened(menu, lines, cur);
     }
 
     private static void OnMove(IntPtr menu)
@@ -173,6 +196,8 @@ internal static unsafe class Menu
                 !ReadLong((IntPtr)(-1), (IntPtr)(first + 0x28), out long text, (IntPtr)8, out _) || text != sh.Text)
             { lock (Lines) { Lines.Remove(kv.Key); Polled.Remove(kv.Key); Shape.Remove(kv.Key); } continue; }
             if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(kv.Key + 0x64), out int cur, (IntPtr)4, out _)) continue;
+            // Opening and closing put the cursor back to the first row: that is no move.
+            if (!ReadProcessMemory((IntPtr)(-1), (IntPtr)(kv.Key + 0x18), out int open, (IntPtr)4, out _) || open != 1) continue;
             if (cur == p.Cursor) continue;
             lock (Lines) Polled[kv.Key] = (cur, p.Seen);
             if (cur < 0 || cur >= kv.Value.Length || kv.Value[cur].Length == 0) continue;

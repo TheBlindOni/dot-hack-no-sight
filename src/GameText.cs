@@ -299,6 +299,10 @@ internal static class GameText
         if (moved is not { Kind: "party" }) box ??= boxAgain;   // the party's one help line, set again at every move
         // Conversation pages (Dialogue.cs), before anything else that came with them, such as an answer to choose.
         while (Dialogue.Pages.TryDequeue(out var page)) SayPage(page, now);
+        Pages.Pump(now);
+        while (Pages.Muted.TryDequeue(out var row)) Dialogue.Tell(row, now);
+        // A message over a menu that has just opened: the menu is said when the message is closed.
+        if (Pages.MessageOpen) foreach (var o in opened.Where(o => o.Kind == "menu" && o.Owner != 0).ToList()) { Pages.Hold(o, now); opened.Remove(o); }
         // Saving and loading messages. Those that go by on their own ("Progress data is being saved.") are said only if they stay.
         while (Focus.Notices.TryDequeue(out var note))
         {
@@ -670,7 +674,8 @@ internal static class GameText
     private static string? Phrase(FocusLine l, List<string> batch, string? box, long now)
     {
         string Key(string? k) => k != null && Known.TryGetValue(k, out var v) ? Clean(v) : "";
-        string Said(string t) => Clean(Known.TryGetValue(t, out var v) ? v : t);
+        // A text that is no key can have been asked for all the same, and then has no words ("Trade", in the talk menu).
+        string Said(string t) => Clean(Known.TryGetValue(t, out var v) && v.Length > 0 ? v : t);
         string name = l.NameKey != null ? Key(l.NameKey) : Said(l.Name), value = Said(l.Value), help = Said(l.Help), ctx = string.Join(", ", new[] { Key(l.ContextKey), Said(l.Context) }.Where(x => x.Length > 0));
         if (l.NameKey != null && name.Length == 0) { Logger.Info("Focus", $"no text for {l.NameKey}"); return null; }
         if (l.AsksFirst && box != null && ctx.Length == 0) { ctx = box; batch.Remove(box); box = null; }
@@ -718,18 +723,34 @@ internal static class GameText
     private static long _pageAt; private static string? _total;
     private static void SayPage(Dialogue.Page p, long now)
     {
-        string Words(string t) => Known.TryGetValue(t, out var v) ? v : LooksLikeKey(t) || t.Contains("Scenario") ? "" : t;
+        string Words(string t) => Known.TryGetValue(t, out var v) && v.Length > 0 ? v : LooksLikeKey(t) || t.Contains("Scenario") ? "" : t;
         string raw = Words(p.Line), line = Clean(raw), who = Clean(Words(p.Speaker));
         if (line.Length == 0 || !HasLetter(line) && !line.Contains("...")) { Logger.Info("Dialogue", $"no words for {p.Line}"); return; }   // left to the drawn text
         string said = HasLetter(who) || who.Contains('?') ? $"{who}: {line}" : line;
         bool cut = Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
         Logger.Info("Dialogue", $"style {p.Style}{(cut ? "" : " queued")}: {said}");
         Program.Say(said, cut);
-        _pageAt = _lateAt = now; if (cut) _cutAt = now;
+        _pageAt = _lateAt = now; _pageText = line; if (cut) _cutAt = now;
         Dialogue.Tell(line, now); if (who.Length > 0) Dialogue.Tell(who, now);
         lock (ReviewLines) { ReviewLines.Add(said); if (ReviewLines.Count > 60) ReviewLines.RemoveRange(0, ReviewLines.Count - 60); _reviewAt = ReviewLines.Count - 1; }
         // Haseo's thoughts name where to go next; the game marks the name in the line itself.
         if (line.StartsWith('(') || raw.Contains("@HOME") && p.Line.StartsWith("MainScenario", StringComparison.Ordinal)) Navigator.Hint(HintWords(raw));
+    }
+
+    // A message, prompt or result from Pages.cs. An alert cuts off what the player has already answered, the others wait their turn.
+    private static string _pageText = "";
+    public static void SayEvent(string raw, long now, bool alert)
+    {
+        string text = Clean(System.Text.RegularExpressions.Regex.Replace(raw.Replace("\\n", " "), @"\s+", " ")).Trim();
+        if (!HasLetter(text)) return;
+        // The conversation window passes some of its pages on as messages.
+        if (now - _pageAt < 1500 && _pageText.Length > 0 && (text == _pageText || _pageText.EndsWith(text, StringComparison.Ordinal))) return;
+        bool cut = alert && Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
+        Logger.Info("Event", $"{(cut ? "" : "queued ")}{text}");
+        Program.Say(text, cut);
+        Dialogue.Tell(text, now); foreach (var part in text.Split(". ")) Spoken[part] = now;
+        if (alert) { _pageAt = _lateAt = now; _pageText = text; if (cut) _cutAt = now; }
+        lock (ReviewLines) { ReviewLines.Add(text); if (ReviewLines.Count > 60) ReviewLines.RemoveRange(0, ReviewLines.Count - 60); _reviewAt = ReviewLines.Count - 1; }
     }
 
     // Takes the buttons off the end of a help line ("Launch Mail Station. Confirm button : Confirm") when they were read less than
@@ -883,7 +904,7 @@ internal static class GameText
     private static string IconName(string icon) => PadNames.B(IconWord(icon));
     private static string IconWord(string icon) => icon.ToUpperInvariant() switch
     {
-        "OK" => "Confirm button", "CANCEL" => "Cancel button", "SQUARE" => "Square button", "TRIANGLE" => "Triangle button", "CIRCLE" => "Circle button", "CROSS" => "Cross button",
+        "SELECT" => "Select button", "START" => "Start button", "OK" => "Confirm button", "CANCEL" => "Cancel button", "SQUARE" => "Square button", "TRIANGLE" => "Triangle button", "CIRCLE" => "Circle button", "CROSS" => "Cross button",
         _ => icon + " button"
     };
 

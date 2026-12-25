@@ -55,9 +55,10 @@ internal static class Navigator
 
     private static bool Pressed(int vk)
     {
-        bool now = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        // Bit 0: pressed since the last look. The keys are looked at four times a second, so a quick tap is over by then.
+        int state = GetAsyncKeyState(vk); bool now = (state & 0x8000) != 0;
         Down.TryGetValue(vk, out bool was); Down[vk] = now;
-        return now && !was;
+        return (now || (state & 1) != 0) && !was;
     }
 
     public static void Pump(bool gameInFront)
@@ -477,6 +478,7 @@ internal static class Navigator
                 else if (door == null) _holdLog = 0;
             }
         }
+        _way = (target.Id, bx, by, now);
         if (hold) { Pad.AutoX = 0; Pad.AutoY = 0; }
         if (Pad.AutoOn && !hold)
         {
@@ -891,7 +893,23 @@ internal static class Navigator
     {
         if (t == null) { Program.Say("no target", true); return; }
         int m = (int)MathF.Round(Dist(player, t) / Metre);
-        Program.Say($"{t.Name}, {m} {(m == 1 ? "metre" : "metres")}, {Direction(player, t)}", true);
+        Program.Say($"{t.Name}, {m} {(m == 1 ? "metre" : "metres")}, {Direction(player, t)}{(again ? Way(player, t) : "")}", true);
+    }
+
+    // Where the beacon is now: the next turn of the way there. Said when it isn't straight ahead to the target, for playing without the
+    // 3D audio, or a straight line leads into water or a wall.
+    private static (int Id, float X, float Y, long At) _way;
+    private static string Way(Thing p, Thing t)
+    {
+        if (_way.Id != t.Id || Environment.TickCount64 - _way.At > 3000) return "";
+        var next = new Thing { X = _way.X, Y = _way.Y, Z = p.Z };
+        float d = Flat(p, (_way.X, _way.Y, p.Z)) / Metre;
+        if (d < 1.5f) return "";
+        var (a, b, _) = World.Ground(p); var (ta, tb, _) = World.Ground(t); var (na, nb, _) = World.Ground(next);
+        string way = Compass(na - a, nb - b);
+        if (way == Compass(ta - a, tb - b)) return "";
+        int m = (int)MathF.Round(d);
+        return $". First {way}, {m} {(m == 1 ? "metre" : "metres")}";
     }
 
     private static float Dist(Thing p, Thing t)

@@ -83,11 +83,12 @@ internal static unsafe class Focus
 
     [DllImport("kernel32.dll")] private static extern bool ReadProcessMemory(IntPtr proc, IntPtr addr, byte* to, IntPtr size, out IntPtr read);
     // Text through a pointer that might not be one: this read fails quietly where a plain read would end the game.
-    internal static string Text(long p)
+    internal static string Text(long p, int most = 512)
     {
+        most = Math.Clamp(most, 32, 4096);
         if (p < 0x10000 || p > 0x7FFFFFFEFFFF) return "";
-        byte* b = stackalloc byte[512];
-        int n = 512;
+        byte* b = stackalloc byte[most];
+        int n = most;
         while (n >= 32) { if (ReadProcessMemory((IntPtr)(-1), (IntPtr)p, b, (IntPtr)n, out _)) break; n /= 2; }
         if (n < 32) return "";
         int len = 0; while (len < n && b[len] != 0) len++;
@@ -105,7 +106,7 @@ internal static unsafe class Focus
     private sealed class State { public long Sig, Seen; }
     private static readonly ConcurrentDictionary<long, State> Last = new();
     // True when the object's cursor or row changed. moved: it was already open.
-    private static bool Changed(long obj, long sig, out bool moved)
+    internal static bool Changed(long obj, long sig, out bool moved)
     {
         long now = Environment.TickCount64;
         var s = Last.GetOrAdd(obj, _ => new State { Sig = long.MinValue });
@@ -116,7 +117,7 @@ internal static unsafe class Focus
         return c;
     }
     private static readonly ConcurrentDictionary<string, bool> Odd = new();
-    private static void Doubt(string what) { if (Odd.TryAdd(what, true)) Logger.Info("Focus", "not spoken: " + what); }
+    internal static void Doubt(string what) { if (Odd.TryAdd(what, true)) Logger.Info("Focus", "not spoken: " + what); }
 
     // ---- installing -------------------------------------------------------------------------------------------
 
@@ -130,7 +131,7 @@ internal static unsafe class Focus
     }
 
     // Runs the game's function, then the reader. An error in the reader is logged once and never reaches the game.
-    private static void Hook(string file, IntPtr module, string name, string pattern, Action<IntPtr> read, Action? before = null)
+    internal static void Hook(string file, IntPtr module, string name, string pattern, Action<IntPtr> read, Action? before = null)
     {
         long a = Locate(file, module, name, pattern);
         if (a == 0) return;
@@ -144,7 +145,7 @@ internal static unsafe class Focus
         };
         h = Program.Hooks!.CreateHook(f, a).Activate(); Keep.Add(f); Keep.Add(h);
     }
-    private static void Hook2(string file, IntPtr module, string name, string pattern, Action<IntPtr, int> read)
+    internal static void Hook2(string file, IntPtr module, string name, string pattern, Action<IntPtr, int> read)
     {
         long a = Locate(file, module, name, pattern);
         if (a == 0) return;
@@ -184,7 +185,6 @@ internal static unsafe class Focus
             ? "40 55 56 41 56 48 8D 6C 24 80 48 81 EC 80 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 48 8B F1 E8 ?? ?? ?? ?? F3 0F 10 8E 1C 08 00 00"
             : "4C 8B DC 55 56 49 8D AB 58 FF FF FF 48 81 EC 98 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 F3 0F 10 89 1C 08 00 00", SaveYesNo);
         Hook(file, module, "turning lists", "48 89 5C 24 18 48 89 74 24 20 57 41 56 41 57 48 81 EC 80 00 00 00", Turning);
-        Hook(file, module, "plain lists", "48 89 5C 24 08 57 48 83 EC 20 48 8B 01 48 8B F9 48 8B 58 08 48 8B CB FF 15 ?? ?? ?? ?? 48 8B CF FF D3 48 8B 07 48 8B 58 28", PlainPicker);
         Hook(file, module, "amount up", "40 53 48 83 EC 40 4C 8B 41 10 B3 01 BA 01 00 00 00 41 8B 40 0C 45 8B 48 10 FF C8 85 C0 7E ?? 90 8D 14 92 03 D2 48 83 E8 01 75 ?? 41 01 50 10", Amount);
         Hook(file, module, "amount down", "40 53 48 83 EC 40 4C 8B 41 10 B3 01 BA 01 00 00 00 41 8B 40 0C 45 8B 48 10 FF C8 85 C0 7E ?? 90 8D 14 92 03 D2 48 83 E8 01 75 ?? 41 29 50 10", Amount);
         Hook(file, module, "amount, higher digit", "40 53 48 83 EC 40 48 8B 41 10 48 8B D9 44 8B 48 10 FF 40 0C", Amount);
@@ -215,9 +215,9 @@ internal static unsafe class Focus
         if (_vol1)
         {
             // The screens that turn to another member with L and R, each with that member's place in the party.
-            Hook(file, module, "equipment", "48 89 5C 24 18 55 57 41 56 48 83 EC 20 48 8B E9 45 33 F6 8B 49 18", w => MemberPage(w, 0x98));
-            Hook(file, module, "customize", "48 89 6C 24 18 56 48 83 EC 20 48 8B F1 33 ED 8B 49 18 85 C9", w => MemberPage(w, 0x294));
-            Hook(file, module, "equipment training", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F1 33 ED 8B 49 18", w => MemberPage(w, 0xAC));
+            Hook(file, module, "equipment", "48 89 5C 24 18 55 57 41 56 48 83 EC 20 48 8B E9 45 33 F6 8B 49 18", w => { SlotList((long)w + 0xA8, true); MemberPage(w, 0x98); });
+            Hook(file, module, "customize", "48 89 6C 24 18 56 48 83 EC 20 48 8B F1 33 ED 8B 49 18 85 C9", w => { SlotList(*(long*)(w + 0x90)); MemberPage(w, 0x294); AbilitySlot(w); });
+            Hook(file, module, "equipment training", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F1 33 ED 8B 49 18", w => { SlotList(*(long*)(w + 0x70)); MemberPage(w, 0xAC); });
             Hook(file, module, "status", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 F7 41 18 FD FF FF FF", Status);
         }
         Hook(file, module, "skills", "40 57 48 83 EC 20 8B 41 18 48 8B F9 83 F8 03 75 ?? B8 FE FF FF FF", Skills);
@@ -341,7 +341,7 @@ internal static unsafe class Focus
     // +0x7C columns, +0x94 and +0x9C the cursor's row and column, +0xB4 how solid it is drawn (0 is hidden).
     private static readonly ConcurrentDictionary<long, long> Owned = new();   // lists another reader speaks for, and until when
     // The row under a list's cursor: its text, place and count. False when the list is hidden, empty or out of range.
-    private static bool Row(IntPtr w, out string text, out long cur, out long n, out long sig)
+    internal static bool Row(IntPtr w, out string text, out long cur, out long n, out long sig)
     {
         text = ""; cur = 0; sig = 0;
         long begin = *(long*)(w + 0x28); n = (*(long*)(w + 0x30) - begin) / 0x28;
@@ -361,23 +361,28 @@ internal static unsafe class Focus
         long t = at; if (cap > 15 && !Read(at, out t)) return false;
         text = Text(t); return true;
     }
-    private static long Hash(string t) { long h = 1469598103934665603; foreach (char c in t) h = (h ^ c) * 1099511628211; return h; }
+    internal static long Hash(string t) { long h = 1469598103934665603; foreach (char c in t) h = (h ^ c) * 1099511628211; return h; }
+    // The lists of equipment slots: an unused slot is a row without a name. Kinds: its rows are weapon, armour and accessory.
+    private static readonly ConcurrentDictionary<long, (long Until, bool Kinds)> Slots = new();
+    private static void SlotList(long list, bool kinds = false) { if (list != 0) Slots[list] = (Environment.TickCount64 + 300, kinds); }
     private static void List(IntPtr w)
     {
         if (!Row(w, out string text, out long cur, out long n, out long sig)) return;
-        if (!Changed((long)w, sig, out bool moved) || text.Length == 0) return;
-        string cls = World.ClassNameOf(*(IntPtr*)w);
+        string cls = World.ClassNameOf(*(IntPtr*)w); long t = Environment.TickCount64;
+        if (_vol1 && Beside.Aside(w, cls)) return;              // two lists side by side: only the one with the cursor
+        bool slots = Slots.TryGetValue((long)w, out var slot) && slot.Until > t;
+        if (!Changed((long)w, text.Length == 0 && !slots ? sig + 1 : sig, out bool moved) || (text.Length == 0 && !slots)) return;
         if (Menu.ReadsSaves && cls == "SaveDataList") return;   // Menu reads these with their chapter
         if (cls == "TacticsListWnd" && !moved) return;          // two of these open together: Tactics says which has the cursor
-        Post(new FocusLine { Kind = "list", Owner = (long)w, Name = text, At = (int)cur + 1, Of = (int)n, Moved = moved });
+        string value = !_vol1 ? "" : slots && slot.Kinds ? Beside.SlotKind(w, cur) : Beside.Row(w, cls, cur);
+        Post(new FocusLine { Kind = "list", Owner = (long)w, Name = text.Length == 0 ? "empty" : text, Value = value, At = (int)cur + 1, Of = (int)n, Moved = moved });
         Logger.Info("Focus", $"{cls} {cur + 1} of {n}{(moved ? "" : " (opened)")}");
     }
 
     // The turning lists (GyroMenuList, 0x110AF0 each frame): the Memora and the Arena's teams. The items are C++ strings from
-    // +8 to +0x10, +0x30 the cursor, +0xE4 is 1 while open. The plain ones (MenuList, 0x1089B0) are the same up to +0x30.
+    // +8 to +0x10, +0x30 the cursor, +0xE4 is 1 while open.
     private static void Turning(IntPtr m) { if (*(int*)(m + 0xE4) == 1) Picker(m); }
-    private static void PlainPicker(IntPtr m) { if (World.ClassNameOf(*(IntPtr*)m).EndsWith("MenuList", StringComparison.Ordinal)) Picker(m); }
-    private static void Picker(IntPtr m)
+    internal static void Picker(IntPtr m)
     {
         long begin = *(long*)(m + 8), n = (*(long*)(m + 0x10) - begin) / 0x20; int cur = *(int*)(m + 0x30);
         if (begin == 0 || n is <= 0 or > 2000 || cur < 0 || cur >= n || !Str(begin + 0x20L * cur, out string text)) return;
@@ -392,7 +397,10 @@ internal static unsafe class Focus
     private static readonly ConcurrentDictionary<long, int> SkillMember = new();
     private static void Skills(IntPtr w)
     {
-        if (*(int*)(w + 0x18) != 1 || (*(byte*)(w + 0x10) & 0x28) != 0) return;
+        if (*(int*)(w + 0x18) != 1) return;
+        int using_ = *(byte*)(w + 0x10) & 0x28;
+        if (using_ == 8) SayTarget(w, Member(*(int*)(w + 0x8C)));   // choosing who the skill is used on
+        if (using_ != 0) return;
         int kind = *(int*)(w + 0x6C), member = *(int*)(w + 0x8C), cur = *(int*)(w + 0x70);
         if (kind is < 0 or > 2 || member is < 0 or > 2) { Doubt($"skill list {kind}, member {member}"); return; }
         long list = *(long*)(w + (kind == 0 ? 0xC8 : kind == 1 ? 0xB0 : 0x98) + 8 * member);
@@ -536,7 +544,7 @@ internal static unsafe class Focus
     // ---- Volume 1 ---------------------------------------------------------------------------------------------
 
     private static long _party;   // where the party is kept: a short with the number of members, their pointers from +0x68
-    private static long Member(int place) => _vol1 ? Member1(place) : MemberByNumber(place);
+    internal static long Member(int place) => _vol1 ? Member1(place) : MemberByNumber(place);
     private static long Member1(int place) => place is < 0 or > 2 || !Read(_party, out long p) || !Read(p, out short n) || place >= n || !Read(p + 0x68 + 8 * place, out long c) ? 0 : c;
     // Volumes 2 to 4, as the game does it (Volume 2 0x53BE00): party +0x7C is the group, +0x64 the members' numbers as
     // shorts. The manager's first pointer is the first group (+0x10 next, +0x40 its number, +0x18 first object, +0x2C how
@@ -544,8 +552,11 @@ internal static unsafe class Focus
     private static long MemberByNumber(int place)
     {
         if (place is < 0 or > 2 || _party == 0 || !Read(_party, out long p) || !Read(p + 0x7C, out int group) || !Read(p + 0x64 + 2 * place, out short number)) return 0;
-        long mgr = _party - Layout.Now.Party + Layout.Now.Groups;
-        if (!Read(mgr, out long m) || !Read(m, out long g)) return 0;
+        return ObjectOf(group, number);
+    }
+    internal static long ObjectOf(int group, short number)
+    {
+        if (!Read(_mod + Layout.Now.Groups, out long m) || !Read(m, out long g)) return 0;
         for (int i = 0; i < 512 && g > 0x10000; i++)
         {
             if (!Read(g + 0x40, out int no)) return 0;
@@ -568,7 +579,10 @@ internal static unsafe class Focus
     private static void ItemTarget(IntPtr w, int drawing)
     {
         if (drawing != 0) return;
-        long user = Member(*(int*)(w + 0x64));
+        SayTarget(w, Member(*(int*)(w + 0x64)));
+    }
+    private static void SayTarget(IntPtr w, long user)
+    {
         if (user == 0 || !Read(user + Layout.Now.ItemTarget, out int group) || !Read(user + Layout.Now.ItemTarget + 4, out short number)) return;
         for (int i = 0; i < 3; i++)
         {
@@ -591,8 +605,41 @@ internal static unsafe class Focus
     {
         if (*(int*)(w + 0x18) != 1) return;
         int who = *(int*)(w + place);
+        // Equipment training has one page more, before the first member's: the equipment put away.
+        if (place == 0xAC && who == -1) { if (Changed((long)w, who, out bool turned)) Post(new FocusLine { Kind = "member", Owner = (long)w, Value = "storage", Moved = turned }); return; }
         if (NameKeyOf(Member(who)) is not { } key || !Changed((long)w, who, out bool moved)) return;
         Post(new FocusLine { Kind = "member", Owner = (long)w, NameKey = key, Moved = moved });
+    }
+    // Customize, choosing the ability slot: the step is the first number of the object at +0x288, and 5 then. The slots' window at
+    // +0x60 has the cursor at +0x738, each slot's state at +0x7E4 (0 none, 1 empty, 2 filled, 3 the second half of the
+    // one before it) and its ability's name at +0x6B0.
+    private static void AbilitySlot(IntPtr w)
+    {
+        if (*(int*)(w + 0x18) != 1 || !Read(*(long*)(w + 0x288), out int step) || step != 5) return;
+        long s = *(long*)(w + 0x60);
+        if (!Read(s + 0x738, out int cur) || cur is < 0 or > 2) return;
+        int at = 0, of = 0, state = 0;
+        for (int i = 0; i < 3; i++)
+            if (Read(s + 0x7E4 + 4 * i, out int st) && st is 1 or 2) { of++; if (i == cur) { at = of; state = st; } }
+        if (at == 0) return;
+        string name = state == 1 ? "empty slot" : Read(s + 0x6B0 + 8 * cur, out long t) ? Text(t) : "";
+        if (name.Length == 0 || !Changed(s, Hash(name) * 31 + cur, out bool moved)) return;
+        Post(new FocusLine { Kind = "slot", Owner = s, Name = name, At = at, Of = of, Moved = moved });
+    }
+    // Everyone's HP and SP, as the panels on screen read them: name +0x40, HP +0x1E4 of +0x1F0, SP +0x1E6 of +0x1F4.
+    internal static List<string> PartyHealth()
+    {
+        var say = new List<string>();
+        if (!_vol1 || _party == 0) return say;
+        for (int i = 0; i < 3; i++)
+        {
+            long c = Member(i);
+            if (c == 0 || !Read(c + 0x40, out long name) || !Read(c + 0x1E4, out short hp) || !Read(c + 0x1F0, out int most) || !Read(c + 0x1E6, out short sp) || !Read(c + 0x1F4, out int mostSp)) continue;
+            string n = Text(name);
+            if (n.Length == 0 || most <= 0 || hp < 0 || hp > most || sp < 0 || sp > mostSp) continue;
+            say.Add($"{n}: HP {hp} of {most}, SP {sp} of {mostSp}");
+        }
+        return say;
     }
     // Status (0x62E550): +0x71 the member's place (a byte), +0x84 the number their name goes by. It has no cursor: the page is read as it
     // is drawn, from the start for each member, also the lines that are the same for both.

@@ -2956,3 +2956,19 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 **Still read from the text on screen:** pages with no cursor (Status, news, books, results), battle shouts, and messages that don't come from the conversation table. The words are the game's own, but the 0.4 s wait and the 10 second repeat filter still apply to them. Navigation still finds the place in Haseo's thoughts by the tag the script puts round its name.
 
 **Still open:** the help bar and the "whose page" lines in Volumes 2 to 4; Avatar health in Volumes 2 to 4 (the field isn't found, so it stays silent); party state 3 (only logged); the values in the Terminal Disc's options.
+
+### Added in 0.9.76: the deep Volume 1 pass (checked outside the game only)
+
+**Why:** every Volume 1 screen was traced from its button test to a hooked function, and 0.9.74 was played by script in Mac Anu, at the Chaos Gate and in the first field.
+
+**Fixed, seen in play:**
+- A menu item could stay silent for the whole session ("Trade" in the talk menu). The game had asked for the word as if it were a text key and got nothing back, and the mod then used that nothing as the name.
+- First-time lessons were read after the menu they lie on, in pieces and title last. They are read whole and first now, and the menu is said when the lesson is closed.
+- The boxed prompt "Press Select." was silent, which left the player stuck at the map lesson.
+- Quick taps of F3 to F11 were missed: the keys are looked at four times a second.
+- Repeat (R2 + Triangle, F7) gave only the straight direction, which can lead into water. When the way there turns first, it adds the next stretch: "objective, 68 metres, south-east. First east, 12 metres."
+
+**Added, Volume 1 (src/Pages.cs):** system messages, tutorial prompts, items received, battle results for every member with level ups, area results, the target's name and HP in percent, everyone's HP and SP by name in the status, record book pages, equipment details, questions on the PC's desktop.
+**Added, all volumes:** the lists that scroll without a cursor (campaign counts, characters met, PK hunting, arena rankings, guild shop sales, record books 4 and 7), campaign record page 4, and the item when you come back to a menu from a page.
+**Lists, Volume 1:** price, how many you hold, cleared quests, the kind of equipment slot and "empty", the ability slot in Customize, who a skill is used on, the storage page in equipment training, and which side is chosen in storage.
+**Removed:** the "plain lists" hook: its function empties the list, so it never had anything to say. The false "Third word" when Bookmark or Warp Record opens.

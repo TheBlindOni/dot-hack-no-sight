@@ -97,6 +97,7 @@ internal static unsafe class PartLoader
         Choice.Install(file, h);
         Menu.Install(file, h);
         Focus.Install(file, h);
+        Pages.Install(file, h);
         Dialogue.Install(file, h);
         Forum.Install(file, h);
         HitNav.Install(file, h);
