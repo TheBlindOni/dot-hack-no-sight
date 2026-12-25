@@ -27,6 +27,7 @@ internal sealed class FocusLine
     public int At, Of;            // place in the list, from 1; 0 when the game has no list
     public bool Moved;            // the player moved: cut off older speech. False when a menu has just opened
     public bool NameFromHelp;     // the item is a picture or known only by its help line, which is spoken instead
+    public bool AsksFirst;        // the help bar's line is the question, and comes a moment later: wait for it and say it first
     public long Owner;            // the menu object
     public long When = Environment.TickCount64;
 }
@@ -179,6 +180,9 @@ internal static unsafe class Focus
         Hook(file, module, "game options", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 70 48 8B F1 0F 29 74 24 60 48 8B 0D ?? ?? ?? ??", GameOptions);
         Hook(file, module, "data manager yes/no", "40 55 53 57 41 57 48 8D AC 24 58 FF FF FF 48 81 EC A8 01 00 00 48 8B 05 ?? ?? ?? ??", SaveYesNo);
         Hook(file, module, "memory card yes/no", "4C 8B DC 55 57 49 8D 6B 88 48 81 EC 68 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 F3 0F 10 89 1C 08 00 00", SaveYesNo);
+        Hook(file, module, "save screen", file.Contains("vol1", StringComparison.OrdinalIgnoreCase)
+            ? "40 55 56 41 56 48 8D 6C 24 80 48 81 EC 80 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 48 8B F1 E8 ?? ?? ?? ?? F3 0F 10 8E 1C 08 00 00"
+            : "4C 8B DC 55 56 49 8D AB 58 FF FF FF 48 81 EC 98 01 00 00 48 8B 05 ?? ?? ?? ?? 48 33 C4 48 89 45 40 F3 0F 10 89 1C 08 00 00", SaveYesNo);
         Hook(file, module, "turning lists", "48 89 5C 24 18 48 89 74 24 20 57 41 56 41 57 48 81 EC 80 00 00 00", Turning);
         Hook(file, module, "plain lists", "48 89 5C 24 08 57 48 83 EC 20 48 8B 01 48 8B F9 48 8B 58 08 48 8B CB FF 15 ?? ?? ?? ?? 48 8B CF FF D3 48 8B 07 48 8B 58 28", PlainPicker);
         Hook(file, module, "amount up", "40 53 48 83 EC 40 4C 8B 41 10 B3 01 BA 01 00 00 00 41 8B 40 0C 45 8B 48 10 FF C8 85 C0 7E ?? 90 8D 14 92 03 D2 48 83 E8 01 75 ?? 41 01 50 10", Amount);
@@ -349,7 +353,7 @@ internal static unsafe class Focus
         return true;
     }
     // A C++ string: +0x10 how long, +0x18 how much room; above 15 the letters are elsewhere and it starts with their address.
-    private static bool Str(long at, out string text)
+    internal static bool Str(long at, out string text)
     {
         text = "";
         if (!Read(at + 0x10, out long len) || !Read(at + 0x18, out long cap) || len is < 0 or > 1000 || cap < 15) return false;
@@ -456,11 +460,19 @@ internal static unsafe class Focus
     // ccGMMCtrl (0x455370), the turning menus: the main menu and the Chaos Gate. +0xE0 the cursor, +0xB8 how many, +0xC0 the
     // items (0x10 bytes: text, id, -1 for a gap), +0xFD not 0 while turning past a gap. The item in front is slot +0x64 of
     // the chain at +0x68: bit 0 at its +0x10 means it can't be chosen now, and +0x48 is the game's reason.
+    public static volatile HashSet<string> WheelLabels = new(); public static long WheelAt;
     private static void Wheel(IntPtr m)
     {
         int cur = *(short*)(m + 0xE0), n = *(short*)(m + 0xB8); long items = *(long*)(m + 0xC0);
         if (*(byte*)(m + 0xFD) != 0 || n is <= 0 or > 64 || cur < 0 || cur >= n || items == 0) return;
         if (!Changed((long)m, cur, out bool moved)) return;
+        if (!moved)
+        {
+            var labels = new HashSet<string>();
+            for (int i = 0; i < n; i++) if (Read(items + 0x10 * i, out long label)) labels.Add(GameText.CleanText(Text(label)));
+            WheelLabels = labels;
+        }
+        WheelAt = Environment.TickCount64;
         int at = 0, of = 0;
         for (int i = 0; i < n; i++) if (Read(items + 0x10 * i + 8, out int id) && id != -1) { of++; if (i == cur) at = of; }
         if (at == 0 || !Read(items + 0x10 * cur, out long t)) return;
@@ -496,13 +508,29 @@ internal static unsafe class Focus
     }
 
     // ccDtMcScreen (0x577EF0) and ccMcScreen (0x576C90), saving and loading: +0x12 is 4 during a Yes/No, +0x10 the answer
-    // (1 Yes, 0 No: the other way round from the title's box), +0x81C above 0 while shown.
+    // (1 Yes, 0 No: the other way round from the title's box), +0x81C above 0 while shown. From +0x16 the message, up to four
+    // rows of 0x200 bytes. The save shop's own (0x617490 in Volume 1) is the same; +0x12 is 1 or 2 when only OK can be pressed.
+    internal readonly record struct Notice(string Text, bool Waits);
+    public static readonly ConcurrentQueue<Notice> Notices = new();
+    public static long NoticeAt;
+    private static readonly ConcurrentDictionary<long, long> NoticeWas = new();
     private static void SaveYesNo(IntPtr s)
     {
-        if (*(short*)(s + 0x12) != 4 || !(*(float*)(s + 0x81C) > 0)) return;
+        if (!(*(float*)(s + 0x81C) > 0)) return;
+        int type = *(short*)(s + 0x12);
+        string message = string.Join(" ", Enumerable.Range(0, 4).Select(i => Text((long)s + 0x16 + 0x200 * i).Trim()).Where(x => x.Length > 0));
+        long now = Environment.TickCount64, sum = Hash(message) * 8 + type;
+        bool fresh = !NoticeWas.TryGetValue((long)s, out long before) || before != sum || !Last.TryGetValue((long)s, out var st) || now - st.Seen > 500;
+        NoticeWas[(long)s] = sum; if (message.Length > 0) NoticeAt = now;
+        if (type != 4)
+        {
+            Changed((long)s, -1, out _);
+            if (fresh && message.Length > 0) Notices.Enqueue(new Notice(message, type is 1 or 2));
+            return;
+        }
         int yes = *(byte*)(s + 0x10);
         if (yes > 1) { Doubt($"save question answer {yes}"); return; }
-        if (Changed((long)s, yes, out bool moved)) Post(new FocusLine { Kind = "yesno", Owner = (long)s, NameKey = yes == 1 ? "MIDX_CMN_YES" : "MIDX_CMN_NO", At = yes == 1 ? 1 : 2, Of = 2, Moved = moved });
+        if (Changed((long)s, yes, out bool moved) || fresh) Post(new FocusLine { Kind = "yesno", Owner = (long)s, Context = fresh ? message : "", NameKey = yes == 1 ? "MIDX_CMN_YES" : "MIDX_CMN_NO", At = yes == 1 ? 1 : 2, Of = 2, Moved = moved && !fresh });
     }
 
     // ---- Volume 1 ---------------------------------------------------------------------------------------------

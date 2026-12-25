@@ -30,6 +30,14 @@ internal static unsafe class Chaos
     [Function(CallingConventions.Microsoft)] public delegate void PanelFn(IntPtr panel, int w1, int w2, int w3);
     // Volume 4 passes one more value, which has to be handed on.
     [Function(CallingConventions.Microsoft)] public delegate void PanelFn4(IntPtr panel, int w1, int w2, int w3, int extra);
+    // Choosing the three Area Words, and the lists beside them. 0x287570, 0x28A950 and 0x28C650 run after each move, before they fill the panel. The
+    // object with the three wheels is at the offset in their third instruction: +0xC which word is being chosen, and for each
+    // word (0x130 bytes apart) +0xC8 how many there are and +0xF0 the cursor, both shorts. Volume 4 is built differently.
+    private const string WordPattern = "40 53 48 83 EC 20 48 8B 91 {0} 00 00 48 8B D9 4C 63 42 0C 48 8D 42 10 48 85 C0";
+    [Function(CallingConventions.Microsoft)] public delegate long WordFn(IntPtr self);
+    private static int _depth; private static IntPtr _panel;
+    private static readonly string[] Place = { "First word", "Second word", "Third word" };
+    private static readonly Dictionary<long, (int Which, int Cur, int Of, long At)> Words = new();
     private static readonly List<object> Keep = new();
     public static readonly ConcurrentQueue<(string Name, int Kind, int Sub, int Lv1, int Lv2, int Special)> Moved = new();
     private static string _last = "";
@@ -41,6 +49,21 @@ internal static unsafe class Chaos
         long p = GameText.FindIn(module, Layout.Now.Volume switch { 2 => PanelPattern2, 3 => PanelPattern3, 4 => PanelPattern4, _ => PanelPattern });
         Logger.Info("Chaos", $"Area panel in {file}: {(p == 0 ? "not found" : $"0x{p - module.ToInt64():X}")}");
         if (p == 0) return;
+        foreach (int off in new[] { 0x1B8, 0x558, 0x898, 0x8C8, 0x8D0 })
+        {
+            long at = GameText.FindIn(module, Focus.P(string.Format(WordPattern, $"{off & 0xFF:X2} {off >> 8:X2}")));
+            if (at == 0) continue;
+            Logger.Info("Chaos", $"area words in {file}: 0x{at - module.ToInt64():X}");
+            int o = off; IHook<WordFn>? hw = null;
+            WordFn fw = w =>
+            {
+                long r; _depth++;
+                try { r = hw!.OriginalFunction(w); } finally { _depth--; }
+                try { OnWord(w, o); } catch { }
+                return r;
+            };
+            hw = Program.Hooks.CreateHook(fw, at).Activate(); Keep.Add(fw); Keep.Add(hw);
+        }
         if (Layout.Now.Volume == 4)
         {
             IHook<PanelFn4>? h4 = null;
@@ -64,8 +87,23 @@ internal static unsafe class Chaos
         return (Marshal.PtrToStringUTF8((IntPtr)s) ?? "").Trim();
     }
 
+    // The word the cursor is on, said at once; the Area the three words make follows when all three are chosen.
+    private static void OnWord(IntPtr w, int off)
+    {
+        if (!Focus.Read((long)w + off, out long c) || !Focus.Read(c + 0xC, out int which) || which is < 0 or > 2 || _panel == IntPtr.Zero) return;
+        if (!Focus.Read(c + 0xC8 + 0x130 * which, out short of) || !Focus.Read(c + 0xF0 + 0x130 * which, out short cur) || of < 0 || cur < 0 || (of > 0 && cur >= of)) return;
+        long now = Environment.TickCount64;
+        bool known = Words.TryGetValue((long)w, out var was) && now - was.At < 60000;
+        if (known && was.Which == which && was.Cur == cur && was.Of == of) { Words[(long)w] = was with { At = now }; return; }
+        Words[(long)w] = (which, cur, of, now);
+        string word = of == 0 ? "empty" : Word(_panel, 0x58 + 8 * which);
+        if (word.Length == 0) { Logger.Info("Chaos", $"no word at {which + 1}, {cur + 1} of {of}"); return; }
+        Focus.Post(new FocusLine { Kind = "word", Owner = (long)w, Context = known && was.Which == which ? "" : Place[which], Name = word, At = of > 0 ? cur + 1 : 0, Of = of, Moved = true });
+    }
+
     private static void OnPanel(IntPtr panel, int a, int b, int c)
     {
+        _panel = panel;
         ActiveAt = Environment.TickCount64;
         var words = new List<string>();
         foreach (int off in new[] { 0x58, 0x60, 0x68 }) { string w = Word(panel, off); if (w.Length > 0) words.Add(w); }
@@ -76,6 +114,7 @@ internal static unsafe class Chaos
         if (sig == _last) return;
         _last = sig;
         Logger.Info("Chaos", $"panel: \"{name}\" (words {a} {b} {c}), kind {kind}, sub kind {sub}, levels {l1} {l2}, special {special}");
-        if (name.Length > 0) Moved.Enqueue((name, kind, sub, l1, l2, special));
+        // While words are being chosen, one or two of them aren't an Area yet.
+        if (name.Length > 0 && (_depth == 0 || words.Count == 3)) Moved.Enqueue((name, kind, sub, l1, l2, special));
     }
 }

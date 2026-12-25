@@ -926,7 +926,7 @@ internal static class Navigator
         if (clip.Length == 0) return;
         if (!AudioProbe.Routed)
         {
-            if (!_toldNoAudio) { _toldNoAudio = true; Program.Say("beacon needs the 3D audio: hold R2 and press Start", false); }
+            if (!_toldNoAudio) { _toldNoAudio = true; Program.Say(PadNames.B("beacon needs the 3D audio: hold R2 and press Start"), false); }
             return;
         }
         var v = new SurroundHrtf.Voice { Clip = clip, Gain = gain, Spatial = at != null };

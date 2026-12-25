@@ -2940,13 +2940,18 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 - **Menu.cs, Choice.cs:** the vertical menus' cursor up and down in Volumes 2 to 4, and choice windows in Volume 2.
 - **PadNames:** Detect and the icon names are connected, as in the released 0.9.68.
 - **Choice.cs:** choices go through the same cleaning.
+- **After the first long play (Volume 1 to the Chaos Gate, Proton, 2026-12-25):**
+  - Questions: menus build their Yes/No windows beforehand and draw them unseen, so "Yes" was said over the main menu. The window's own state (+0x320: 0 opening, 1 open, 2 closing, 3 closed; step function 0x58F020 in Volume 1) now decides, in all four volumes. The question and its first answer are one line: "Invite to the party? Yes, 1 of 2".
+  - Saving: the save shop's message screen (0x617490 in Volume 1) is hooked in all volumes. Its Yes/No is read, its message comes whole from +0x16, and "being saved" messages are said only if they stay for 0.7 s. The rows' level and date are no longer read out while saving. In Volume 1 a file says its level, date, time played and place.
+  - Area Words: the three wheels are read ("First word, Courageous, 1 of 5"), Volumes 1 to 3. The Area is described once all three words are chosen, not after one.
+  - Order: a shopkeeper's question before the first item, a wheel menu's help with its item, the party's help once, button lists last. Passers-by never cut off other speech, and each line of theirs is said once a minute.
 - **Program.cs, Navigator.cs:** the start line says how to switch the 3D sound on, and so does "beacon on" while it is off.
 - **ModConfig.json:** the description lists the controls and where README.txt is.
 - **HackGU.Accessibility.csproj:** version 0.9.68 (it called itself 1.0.0), and the library versions the released DLL uses.
 
-**Tested outside the game:** it builds with 0 errors. 47 text checks and 106 menu and conversation checks on stand-in objects pass. Every pattern was checked against all six DLLs, and the table against all four volumes.
+**Tested outside the game:** it builds with 0 errors. 47 text checks and 147 menu and conversation checks on stand-in objects pass. Every pattern was checked against all six DLLs, and the table against all four volumes.
 
-**Not tested in the game.** An early version of the New Game fix, which still trusted colours, was tried (Proton, 2026-12-25) and read the modes the wrong way round. The version here hasn't been played, and no part of it has been tried in Volumes 2 to 4.
+**Not tested in the game.** An early version of the New Game fix, which still trusted colours, was tried (Proton, 2026-12-25) and read the modes the wrong way round. A later build was then played in Volume 1 up to the Chaos Gate: New Game, the party, dialogue and saving were read from the real cursors, without errors, and the faults it showed are fixed here. Those last fixes haven't been played, and no part has been tried in Volumes 2 to 4.
 
 **Still read from the text on screen:** pages with no cursor (Status, news, books, results), battle shouts, and messages that don't come from the conversation table. The words are the game's own, but the 0.4 s wait and the 10 second repeat filter still apply to them. Navigation still finds the place in Haseo's thoughts by the tag the script puts round its name.
 

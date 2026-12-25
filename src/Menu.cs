@@ -181,6 +181,10 @@ internal static unsafe class Menu
         }
     }
 
+    // Drawn text that is an item of an open menu. The menu is drawn again when a page above it closes.
+    public static bool IsItem(string drawn) { lock (Lines) foreach (var l in Lines.Values) if (Array.IndexOf(l, drawn) >= 0) return true; return false; }
+    public static bool SavesShown => Environment.TickCount64 - _lastDrawAt < 1000;
+
     private static long _lastWindow; private static int _lastSlot = -1; private static long _lastDrawAt;
     private static void OnSaveDraw(IntPtr w)
     {
@@ -188,6 +192,7 @@ internal static unsafe class Menu
         long now = Environment.TickCount64;
         int slot = (ushort)(*(short*)(w + 0x94) * *(short*)(w + 0x7C) + *(short*)(w + 0x9C));
         bool same = (long)w == _lastWindow && slot == _lastSlot && now - _lastDrawAt < 1500;
+        bool opened = now - _lastDrawAt >= 1500 || (long)w != _lastWindow;
         _lastDrawAt = now;
         if (same) return;
         _lastWindow = (long)w; _lastSlot = slot;
@@ -220,7 +225,19 @@ internal static unsafe class Menu
             text += Msg(0x5A6 + chapter, $"chapter {chapter}");
         }
         text = text.Trim().TrimEnd(',');
-        Focus.Post("menu", text, 0, 0, true);
+        // Volume 1's rows are ListWnd rows too: "LV   1,12/25/26,000:02:21", level, date and time played.
+        int of = 0; string value = "";
+        if (L.Volume == 1)
+        {
+            long begin = *(long*)(w + 0x28), n = (*(long*)(w + 0x30) - begin) / 0x28;
+            if (begin != 0 && n is > 0 and <= 100 && slot < n)
+            {
+                of = (int)n;
+                if (Focus.Str(begin + 0x28L * slot, out string row) && row.Split(',') is { Length: 3 } r && r[0].AsSpan().IndexOfAnyInRange('0', '9') >= 0)
+                    value = $"{GameText.CleanText(r[0])}, {r[1].Trim()}, played {r[2].Trim()}";
+            }
+        }
+        Focus.Post(new FocusLine { Kind = "menu", Owner = (long)w, Name = text, Value = value, At = of > 0 ? slot + 1 : 0, Of = of, Moved = !opened, AsksFirst = opened && L.Volume == 1 });
         lock (Choice.RecentLines) { Choice.RecentLines.Add(Msg(L.NoData, "No Data")); }
         Choice.RecentAt = now;
         Logger.Info("Menu", $"save file under cursor: {text}");
