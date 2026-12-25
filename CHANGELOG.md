@@ -2907,7 +2907,7 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 **Why:** TheBlindOni: "can we make the mods recognize the controller type that is plugged in? So that an Xbox controller won't be given PS5 commands and vice versa."
 **Change:** new PadNames.cs. At start the mod reads the Windows raw input device list: a gamepad with Sony's vendor ID (054C) means PlayStation names, anything else means Xbox names. The mod's own lines and the game's button icons it reads out (the Cross/Circle/Square/Triangle panels, Confirm/Cancel button names) become A, B, X, Y, LB, RB, LT, RT, View and Menu on an Xbox controller. The log says which it picked ("controller: ... names"). README notes it.
 
-## Proposed change: colour codes, speech cutting itself off, New Game's mode names, 3D sound hint (2026-12-25, contributed)
+## Proposed change: real menu cursors, Volumes 2 to 4, colour codes, speech cutting itself off (2026-12-25, contributed)
 
 **Why (player reports on 0.9.68):** colour codes such as "EFFF" are read aloud; speech keeps interrupting itself; no navigation sounds, and no sign of which keys to use; New Game reads the description instead of the mode's name.
 
@@ -2921,15 +2921,25 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 - **GameText.cs:** the typed length is counted as the game counts it, and `Clean` removes exactly the tags the game's parser knows, so any other "<" or ">" is kept and ruby text keeps its word. A help line that follows an item's name is queued behind it. Two cursor moves in one pump say only the newest. A growing line isn't a highlight. An item's name comes before its help line, except for Yes and No. New Game's mode is named from its help line's key (title_newgame_h004 goes with title_newgame_004), not from colours, and both are said together.
 - **Focus.cs (new): what the cursor is on is read from the game's own menu objects.** Every rule that worked it out from colour, brightness, how often a name is drawn, or where it is drawn has been removed, with the code that read text colours and positions. Each menu's update function is hooked, the cursor, count and row are read from the menu object after it has run, and a line is spoken only when they change, in one call: "name, value. help. 2 of 6". Out of range means silence and a "Focus: not spoken" line in the log.
   - Title and Terminal Disc: Yes/No box, Options list and pages. Title only: main menu, volume menu, New Game, option values, Control Settings rows.
-  - Volumes 1 to 4: the list window behind 28 screens (items, equipment, shops, trades, quests, books and more), party (name and status; job in Volume 1), main menu and Chaos Gate wheels, Game Options, save and load questions.
-  - Volume 1 only: whose items, who an item is used on, Skill Trigger. In Volumes 2 to 4 these functions haven't been found, so there those screens speak only their help lines.
+  - Volumes 1 to 4: the list window behind 28 screens (items, equipment, shops, trades, quests, books and more), party (name, job and status), main menu and Chaos Gate wheels, Game Options, save and load questions, save files, Skill Trigger, whose items, who an item is used on.
+- **Forum.cs:** the thread list's cursor is read from the forum itself (state +0xE2, cursor +0xE4, count +0xE6, in all four volumes). It replaces the "one new title" guess and adds "2 of 9".
+- **Layout.cs (new): one table of offsets for each volume.** The volumes come from the same source, but globals moved, and so did fields inside objects, by 0x40 or more. World, TileNav, HitNav, Combat, Mail, Chaos, Objectives and Shots now take every number from this table. It is used only when the DLL's build stamp is the one the numbers were read from; after a game update these readers stay off, with a log line, instead of reading wrong fields. This is meant to bring object names, targets, the beacon, routes, battles, mail, the Chaos Gate, objectives and Avatar shots to Volumes 2 to 4.
+  - The Tarvos shot in Volume 4 now uses the right function (the old pattern matched another one, ccDamageParts).
+  - The Chaos Gate panel function takes one more value in Volume 4, and the objective check two more in Volumes 3 and 4. The hooks hand them on.
+- **Navigator.cs, HitNav.cs:**
+  - A warp clears the old target and the old area's walls. Before, the Chaos Gate picked in town stayed the target, and the beacon led to its town coordinates in the field.
+  - Looking through the kinds no longer drops the target. An objective or a thought of Haseo's doesn't replace one the player picked. A pick ends when the player reaches it and walks 8 m on, or warps.
 - **Program.cs:** the mod's thread wakes as soon as a cursor moves (after 60 ms, so the help line is in the same call) instead of up to 250 ms later.
 - **GameText.cs:** the row logging from Change 76 is gone (it ran on every text drawn), and a Yes/No box drawn without answers (Adjust Display) isn't read as "Yes".
-- **Volumes 2 to 4 (found by scanning the DLLs, not tried in play):** the vertical menus' cursor up and down (Menu.cs) are now found in all three, and choice windows (Choice.cs) in Volume 2. In Volume 4 the Tarvos shot hook was landing on another function, ccDamageParts, and is skipped.
+- **Menu.cs, Choice.cs:** the vertical menus' cursor up and down in Volumes 2 to 4, and choice windows in Volume 2.
 - **PadNames:** Detect and the icon names are connected, as in the released 0.9.68.
 - **Choice.cs:** choices go through the same cleaning.
 - **Program.cs, Navigator.cs:** the start line says how to switch the 3D sound on, and so does "beacon on" while it is off.
 - **ModConfig.json:** the description lists the controls and where README.txt is.
 - **HackGU.Accessibility.csproj:** version 0.9.68 (it called itself 1.0.0), and the library versions the released DLL uses.
 
-**Tested:** it builds with 0 errors. The main cases above were replayed outside the game against the old and new code: the old code showed each speech fault, the new code didn't. **In the game** (Proton, 2026-12-25): a first version of the New Game fix, which trusted the colours, still read the modes the wrong way round. The key-based one replaced it and is not tested in the game yet, nor are the other changes confirmed there.
+**Tested outside the game:** it builds with 0 errors. 47 text checks and 64 menu checks on stand-in objects pass. Every pattern was checked against all six DLLs, and the table against all four volumes.
+
+**Not tested in the game.** An early version of the New Game fix, which still trusted colours, was tried (Proton, 2026-12-25) and read the modes the wrong way round. The version here hasn't been played, and no part of it has been tried in Volumes 2 to 4.
+
+**Still open:** Avatar health in Volumes 2 to 4 (the field isn't found, so it stays silent); party state 3 (only logged); the values in the Terminal Disc's options.
