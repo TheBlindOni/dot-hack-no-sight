@@ -1,4 +1,4 @@
-// .hack//N.S.: story and event lines, read when the game puts a page in its message window (0.9.73).
+// .hack//N.S.: story and event lines, read when the game puts a page in its message window.
 // The game keeps a conversation as a table of pages: 0x18 bytes each, +0 who speaks, +8 the line, +0x10 the window's style.
 // Its message manager is told which page to show, so each page is one event with its speaker. Nothing has to be guessed
 // from the letters as they type themselves out, and a line said twice in a row by the game is read twice.

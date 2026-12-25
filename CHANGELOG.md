@@ -2922,6 +2922,12 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 - **Focus.cs (new): what the cursor is on is read from the game's own menu objects.** Every rule that worked it out from colour, brightness, how often a name is drawn, or where it is drawn has been removed, with the code that read text colours and positions. Each menu's update function is hooked, the cursor, count and row are read from the menu object after it has run, and a line is spoken only when they change, in one call: "name, value. help. 2 of 6". Out of range means silence and a "Focus: not spoken" line in the log.
   - Title and Terminal Disc: Yes/No box, Options list and pages. Title only: main menu, volume menu, New Game, option values, Control Settings rows.
   - Volumes 1 to 4: the list window behind 28 screens (items, equipment, shops, trades, quests, books and more), party (name, job and status), main menu and Chaos Gate wheels, Game Options, save and load questions, save files, Skill Trigger, whose items, who an item is used on.
+  - Volumes 1 to 4, not list windows, so each has its own hook: the turning lists (Memora, Arena teams) and plain ones, the Skills screen, Tactics (whose tactics, not only which), and the amount when buying, selling or giving, with the digit being changed.
+  - Volume 1: Equipment, Customize, equipment training and Status say whose page it is when L or R turns to another member. Status is then read whole, also the lines both members share.
+- **Dialogue.cs (new): conversations are read as events, not from the letters being drawn.** The game keeps a conversation as a table of pages (0x18 bytes: speaker, line, style) and tells its message manager which page to show. Those functions are hooked, so each page is one line, "Shino: Welcome back, Haseo.", with no wait for the text to stop growing.
+  - Before, the drawn letters had to stand still for 0.4 s, and anything said in the last 10 seconds was dropped. A line repeated on purpose, a short answer or a speaker's name could be lost.
+  - A button pressed since the last page cuts off the old line. A page that comes by itself waits its turn. A question's first answer waits for the question.
+  - Volume 1: the help bar at the bottom of the menus is read from the function that sets it (0x45AC50), so an item's description comes with the item. Its button list is read once a minute at most.
 - **Forum.cs:** the thread list's cursor is read from the forum itself (state +0xE2, cursor +0xE4, count +0xE6, in all four volumes). It replaces the "one new title" guess and adds "2 of 9".
 - **Layout.cs (new): one table of offsets for each volume.** The volumes come from the same source, but globals moved, and so did fields inside objects, by 0x40 or more. World, TileNav, HitNav, Combat, Mail, Chaos, Objectives and Shots now take every number from this table. It is used only when the DLL's build stamp is the one the numbers were read from; after a game update these readers stay off, with a log line, instead of reading wrong fields. This is meant to bring object names, targets, the beacon, routes, battles, mail, the Chaos Gate, objectives and Avatar shots to Volumes 2 to 4.
   - The Tarvos shot in Volume 4 now uses the right function (the old pattern matched another one, ccDamageParts).
@@ -2938,8 +2944,10 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 - **ModConfig.json:** the description lists the controls and where README.txt is.
 - **HackGU.Accessibility.csproj:** version 0.9.68 (it called itself 1.0.0), and the library versions the released DLL uses.
 
-**Tested outside the game:** it builds with 0 errors. 47 text checks and 64 menu checks on stand-in objects pass. Every pattern was checked against all six DLLs, and the table against all four volumes.
+**Tested outside the game:** it builds with 0 errors. 47 text checks and 106 menu and conversation checks on stand-in objects pass. Every pattern was checked against all six DLLs, and the table against all four volumes.
 
 **Not tested in the game.** An early version of the New Game fix, which still trusted colours, was tried (Proton, 2026-12-25) and read the modes the wrong way round. The version here hasn't been played, and no part of it has been tried in Volumes 2 to 4.
 
-**Still open:** Avatar health in Volumes 2 to 4 (the field isn't found, so it stays silent); party state 3 (only logged); the values in the Terminal Disc's options.
+**Still read from the text on screen:** pages with no cursor (Status, news, books, results), battle shouts, and messages that don't come from the conversation table. The words are the game's own, but the 0.4 s wait and the 10 second repeat filter still apply to them. Navigation still finds the place in Haseo's thoughts by the tag the script puts round its name.
+
+**Still open:** the help bar and the "whose page" lines in Volumes 2 to 4; Avatar health in Volumes 2 to 4 (the field isn't found, so it stays silent); party state 3 (only logged); the values in the Terminal Disc's options.

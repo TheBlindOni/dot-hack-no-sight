@@ -1,4 +1,4 @@
-// .hack//N.S.: what the cursor is on, read from the game's own menu objects (0.9.71).
+// .hack//N.S.: what the cursor is on, read from the game's own menu objects.
 // Each screen's update function is hooked. It is called with the menu object, so after the original has run the cursor,
 // the number of rows and the row under the cursor are read from it, and a line is posted only when they change. Nothing
 // here looks at how text is drawn: which item is chosen decides its colour, not the other way round.
@@ -59,13 +59,21 @@ internal static unsafe class Focus
     // The newest move, and menus that opened since the last pump. A list that another reader speaks for is left out.
     public static (FocusLine? Moved, List<FocusLine> Opened) Take()
     {
-        FocusLine? moved = null; var opened = new List<FocusLine>();
+        FocusLine? moved = null, member = null; var opened = new List<FocusLine>();
         while (Lines.TryDequeue(out var l))
         {
             if (l.Kind == "list" && Owned.TryGetValue(l.Owner, out long until) && l.When <= until) continue;
+            if (l.Kind == "member") { member = l; continue; }
             if (l.Moved) { moved = l; opened.Clear(); }
             else if (moved == null) { opened.RemoveAll(o => o.Kind == l.Kind); opened.Add(l); }
             else if (l.Kind != moved.Kind) opened.Add(l);
+        }
+        // Another member's page: their name goes in front of the row the cursor is on, in the same line.
+        if (member != null)
+        {
+            var row = moved ?? opened.LastOrDefault(o => o.Kind == "list");
+            if (row is { Kind: "list" }) { row.ContextKey = member.NameKey; row.Context = member.Value; }
+            else if (moved == null) { if (member.Moved) moved = member; else opened.Add(member); }
         }
         return (moved, opened);
     }
@@ -199,6 +207,14 @@ internal static unsafe class Focus
             // Turns a skill's id into its text: "mov rbx, [keys]" is 0x1D bytes in.
             long t = Locate(file, module, "skill names", "40 55 57 48 83 EC 28 48 63 EA 48 8B F9 C6 01 00 85 D2 0F 88 ?? ?? ?? ?? 48 89 5C 24 40 48 8B 1D");
             if (t != 0) _skillKeys = t + 0x24 + *(int*)(t + 0x20);
+        }
+        if (_vol1)
+        {
+            // The screens that turn to another member with L and R, each with that member's place in the party.
+            Hook(file, module, "equipment", "48 89 5C 24 18 55 57 41 56 48 83 EC 20 48 8B E9 45 33 F6 8B 49 18", w => MemberPage(w, 0x98));
+            Hook(file, module, "customize", "48 89 6C 24 18 56 48 83 EC 20 48 8B F1 33 ED 8B 49 18 85 C9", w => MemberPage(w, 0x294));
+            Hook(file, module, "equipment training", "48 89 5C 24 08 48 89 6C 24 10 48 89 74 24 18 57 48 83 EC 20 48 8B F1 33 ED 8B 49 18", w => MemberPage(w, 0xAC));
+            Hook(file, module, "status", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 F7 41 18 FD FF FF FF", Status);
         }
         Hook(file, module, "skills", "40 57 48 83 EC 20 8B 41 18 48 8B F9 83 F8 03 75 ?? B8 FE FF FF FF", Skills);
         Hook2(file, module, "tactics", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 20 48 8B F1 85 D2 0F 85 ?? ?? ?? ?? " + volume switch
@@ -540,6 +556,24 @@ internal static unsafe class Focus
     {
         string? key = NameKeyOf(Member(Math.Clamp(place, 0, 2)));
         if (key != null) Post(new FocusLine { Kind = "member", Owner = (long)panel, NameKey = key, Value = "items" });
+    }
+
+    // Equipment (0x37C520), Customize (0x2ADB60) and equipment training (0x375AE0), each frame: +0x18 is 1 when open.
+    private static void MemberPage(IntPtr w, int place)
+    {
+        if (*(int*)(w + 0x18) != 1) return;
+        int who = *(int*)(w + place);
+        if (NameKeyOf(Member(who)) is not { } key || !Changed((long)w, who, out bool moved)) return;
+        Post(new FocusLine { Kind = "member", Owner = (long)w, NameKey = key, Moved = moved });
+    }
+    // Status (0x62E550): +0x71 the member's place (a byte), +0x84 the number their name goes by. It has no cursor: the page is read as it
+    // is drawn, from the start for each member, also the lines that are the same for both.
+    private static void Status(IntPtr w)
+    {
+        int id = *(int*)(w + 0x84);
+        if (*(int*)(w + 0x18) != 1 || id is < 0 or >= 100 || !Changed((long)w, id, out bool moved)) return;
+        GameText.NewPage();
+        Post(new FocusLine { Kind = "member", Owner = (long)w, NameKey = $"spcName_{id:000}_A", Moved = moved });
     }
 
     // Skill Trigger (0x621FC0), run on opening and after every move: +0x60 is 1 while choosing a skill, +0x64 the button

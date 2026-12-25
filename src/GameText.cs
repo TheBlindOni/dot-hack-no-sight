@@ -281,13 +281,14 @@ internal static class GameText
         if (moved == null && opened.Count == 0 && _waiting != null) { if (_waiting.Moved) moved = _waiting; else opened.Add(_waiting); }
         _waiting = null;
         if (moved != null || opened.Count > 0) _focusAt = now;
-        if (moved != null) _movedAt = now;
+        if (moved != null && moved.Kind != "member") _movedAt = now;   // another member's page is new text, not labels moving past
         string? boxSaid = box;
         box ??= boxAgain;
         // Conversation pages (Dialogue.cs), before anything else that came with them, such as an answer to choose.
         while (Dialogue.Pages.TryDequeue(out var page)) SayPage(page, now);
         // True when this pump's first line is a cursor's: that always cuts off older speech (see the end of Pump).
         bool cursorMoved = moved != null || boxNamed;
+        if (_newPage) { _newPage = false; OnScreen.Clear(); Pending.Clear(); PendingSeq.Clear(); Spoken.Clear(); SpokenShape.Clear(); }
         int count = 0;
         var now2 = new HashSet<string>();
         var appeared = new List<string>();
@@ -619,7 +620,7 @@ internal static class GameText
     {
         string Key(string? k) => k != null && Known.TryGetValue(k, out var v) ? Clean(v) : "";
         string Said(string t) => Clean(Known.TryGetValue(t, out var v) ? v : t);
-        string name = l.NameKey != null ? Key(l.NameKey) : Said(l.Name), value = Said(l.Value), help = Said(l.Help), ctx = l.ContextKey != null ? Key(l.ContextKey) : Said(l.Context);
+        string name = l.NameKey != null ? Key(l.NameKey) : Said(l.Name), value = Said(l.Value), help = Said(l.Help), ctx = string.Join(", ", new[] { Key(l.ContextKey), Said(l.Context) }.Where(x => x.Length > 0));
         if (l.NameKey != null && name.Length == 0) { Logger.Info("Focus", $"no text for {l.NameKey}"); return null; }
         if (ctx.Length > 0) batch.Remove(ctx);
         if (l.Kind == "amount" && _total != null) value = _total + " GP";
@@ -688,6 +689,10 @@ internal static class GameText
         if (dot > 0 && clean.IndexOf("button", dot, StringComparison.Ordinal) > 0) return Fresh(clean[(dot + 2)..]) ? clean : clean[..(dot + 1)];
         return dot < 0 && clean.Contains("button :") && !Fresh(clean) ? "" : clean;
     }
+
+    // Another page of the same screen: what is drawn from now on is read again, also what was on the page before it.
+    private static volatile bool _newPage;
+    public static void NewPage() { Drawn.Clear(); _newPage = true; }
 
     // The help bar's text (Volume 1), from the function that sets it.
     public static void HelpBar(IntPtr t) => BoxText.Enqueue(((IntPtr)1, t == IntPtr.Zero ? "" : Marshal.PtrToStringUTF8(t) ?? ""));
