@@ -733,7 +733,7 @@ internal static class GameText
         bool cut = Pad.PressedAt > _pageAt && now - Pad.PressedAt < 5000;
         Logger.Info("Dialogue", $"style {p.Style}{(cut ? "" : " queued")}: {said}");
         Program.Say(said, cut);
-        _pageAt = _lateAt = now; _pageText = line; if (cut) _cutAt = now;
+        _pageAt = _lateAt = now; _pageText = said; if (cut) _cutAt = now;
         Dialogue.Tell(line, now); if (who.Length > 0) Dialogue.Tell(who, now);
         lock (ReviewLines) { ReviewLines.Add(said); if (ReviewLines.Count > 60) ReviewLines.RemoveRange(0, ReviewLines.Count - 60); _reviewAt = ReviewLines.Count - 1; }
         // Haseo's thoughts name where to go next; the game marks the name in the line itself.

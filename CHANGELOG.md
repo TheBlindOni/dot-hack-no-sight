@@ -2972,3 +2972,15 @@ Checked here: TheBlindOni's steam_api64.dll is signed "O = Valve, CN = Valve" (D
 **Added, all volumes:** the lists that scroll without a cursor (campaign counts, characters met, PK hunting, arena rankings, guild shop sales, record books 4 and 7), campaign record page 4, and the item when you come back to a menu from a page.
 **Lists, Volume 1:** price, how many you hold, cleared quests, the kind of equipment slot and "empty", the ability slot in Customize, who a skill is used on, the storage page in equipment training, and which side is chosen in storage.
 **Removed:** the "plain lists" hook: its function empties the list, so it never had anything to say. The false "Third word" when Bookmark or Warp Record opens.
+
+### Changed in 0.9.77 to 0.9.79: what playing it showed
+
+Played by script in Volume 1 from a save in Mac Anu: Chaos Gate, words, field, first fight, chest, main menu, Save Shop (nothing saved).
+
+- The first item of a menu wasn't said after a lesson over it: the lesson's window was still taken for open after its memory was used again, and between two lessons in a row the waiting line was dropped.
+- Lessons were read twice, as "Title: text" and "Title. text".
+- "LV 50" and "LV 271" in the main menu were members' HP, not levels. No longer said.
+- Labels of hidden windows aren't read any more: "Item, Equipment, Ability", "Acquired Item" while loading, "Awakening" on opening the Memoir.
+- Quick taps of F3 to F11 work: Proton doesn't report "pressed since the last look", so a small thread looks every 15 ms.
+- A beaten enemy isn't announced with "0 percent".
+- Towns: when every way was marked unreachable, the route became a straight line through the walls until the player left the town. The marks are now forgotten and the way is searched again.

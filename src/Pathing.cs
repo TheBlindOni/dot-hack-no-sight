@@ -135,6 +135,14 @@ internal static unsafe class Pathing
         float near = float.MaxValue;
         for (int i = 0; i < _pts.Length; i++)
             if (dist[i] != float.MaxValue && _adj[i].Count > 0) near = MathF.Min(near, D(px, py, _pts[i]));
+        // The points marked as unreachable cut off every way from here: some of them were only waiting behind a message or a person.
+        // Without this the route was a straight line through the walls until the player left the town (0.9.77, Mac Anu, the Chaos Gate).
+        if (Blocked.Count > 0 && near > ds + 1000f)
+        {
+            Logger.Info("Path", $"{Blocked.Count} points marked unreachable leave no way from here: all tried again");
+            Blocked.Clear();
+            return Route(px, py, tx, ty, maxGap, out ds, out dg);
+        }
         int s = -1; float best = float.MaxValue;
         for (int i = 0; i < _pts.Length; i++)
         {

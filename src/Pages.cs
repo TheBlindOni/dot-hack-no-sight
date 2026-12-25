@@ -201,9 +201,10 @@ internal static unsafe class Pages
         }
         if (_held != null && !MessageOpen)
         {
-            // Still the menu it was: its state is 1 while open.
-            if (now - _heldAt < 300000 && Focus.Read(_held.Owner + 0x18, out int open) && open == 1) { _held.When = now; Focus.Post(_held); }
-            _held = null;
+            // Said once the menu is open (1). Between two lessons in a row it is still opening (0); 2 and 3 are closing and closed, and
+            // coming back from another page is said by the menu itself.
+            if (now - _heldAt > 300000 || !Focus.Read(_held.Owner + 0x18, out int open) || open is not (0 or 1)) _held = null;
+            else if (open == 1) { _held.When = now; Focus.Post(_held); _held = null; }
         }
         _ = MessageOpen;   // looked at on every round, so that its closing is seen
         Target(now);
